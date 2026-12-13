@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "name": "Pandazznb NovaEmby 插件",
+  "plugins": [
+    {
+      "id": "douban-api",
+      "name": "豆瓣API",
+      "description": "在 NovaEmby 内提供豆瓣兼容 API、持久化缓存、风控熔断、状态管理，并为电影和剧集补全元数据。",
+      "author": "Pandazznb",
+      "homepage": "https://github.com/Pandazznb/novaemby-plugins",
+      "versions": [
+        {
+          "version": "0.1.8",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.8/douban-api-0.1.8.zip",
+          "sha256": "b1c8915187bf7e77f0f07c42dff4114d6b2f6376c83b88847b0063be902d2820",
+          "size": 5644535,
+          "changelog": "首个仓库版本：提供豆瓣兼容 API、电影和剧集元数据补全、持久化缓存、风控冷却和管理页；请求日志显示操作、关键词、来源、状态、缓存与耗时。",
+          "releasedAt": 1797201917
+        }
+      ]
+    }
+  ]
+}
