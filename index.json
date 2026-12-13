@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.10",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.10/douban-api-0.1.10.zip",
+          "sha256": "0d6e8c6667a41991bd071ab7e7a89275e7fc0ea79710c2de285b7de77179242a",
+          "size": 5642532,
+          "changelog": "修复管理页“豆瓣请求”成功次数始终显示为 0 的问题：前端现在按后端真实字段 upstreamOk 读取累计成功数。",
+          "releasedAt": 1797204166
+        },
+        {
           "version": "0.1.9",
           "protocol": 1,
           "minServerVersion": "0.17.89",

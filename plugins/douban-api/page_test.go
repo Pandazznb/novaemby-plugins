@@ -16,10 +16,14 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"<th>详情</th>",
 		"<th>来源</th>",
 		"function sourceLabel(item)",
+		"number(counters.upstreamOk)",
 	} {
 		if !strings.Contains(doubanPage, want) {
 			t.Fatalf("doubanPage does not contain %q", want)
 		}
+	}
+	if strings.Contains(doubanPage, "counters.upstreamOK") {
+		t.Fatal("doubanPage must read the upstreamOk counter with the exact JSON field name")
 	}
 	if strings.Contains(doubanPage, "escapeHTML(item.source") {
 		t.Fatal("request log must not render the stored source verbatim")
