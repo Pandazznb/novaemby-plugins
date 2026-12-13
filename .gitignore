@@ -1,0 +1,4 @@
+dist/
+backups/
+*.test
+.DS_Store

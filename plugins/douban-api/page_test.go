@@ -1,0 +1,47 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
+	for _, want := range []string{
+		"设置 → 刮削 → 豆瓣 API 填写地址",
+		"复制填写地址",
+		"将上面的完整地址填入 Nova 的“设置 → 刮削 → 豆瓣 API”",
+		"<th>操作</th>",
+		"<th>详情</th>",
+		"<th>来源</th>",
+	} {
+		if !strings.Contains(doubanPage, want) {
+			t.Fatalf("doubanPage does not contain %q", want)
+		}
+	}
+}
+
+func TestManifestVersionMatchesRuntime(t *testing.T) {
+	content, err := os.ReadFile("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Version string `json:"version"`
+		Config  []struct {
+			Key string `json:"key"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(content, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Version != pluginVersion {
+		t.Fatalf("manifest version = %q, runtime version = %q", manifest.Version, pluginVersion)
+	}
+	for _, field := range manifest.Config {
+		if field.Key == "apiPort" || field.Key == "apiBaseURL" {
+			t.Fatalf("legacy config field %q should not be exposed", field.Key)
+		}
+	}
+}

@@ -1,0 +1,158 @@
+{
+  "id": "douban-api",
+  "name": "豆瓣API",
+  "version": "0.1.8",
+  "protocol": 1,
+  "minServerVersion": "0.17.89",
+  "description": "在 NovaEmby 内提供豆瓣兼容 API、持久化缓存、风控熔断、状态管理，并为电影和剧集补全元数据。",
+  "author": "Pandazznb",
+  "homepage": "https://github.com/Pandazznb/novaemby-plugins",
+  "entry": {
+    "linux/amd64": "bin/douban-api-linux-amd64",
+    "linux/arm64": "bin/douban-api-linux-arm64"
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/douban-api/health",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/j/subject_suggest",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/rexxar/api/v2/search/subjects",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/rexxar/api/v2/movie/imdb/{imdbId}",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/movie/imdb/{imdbId}",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/rexxar/api/v2/movie/{id}",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/rexxar/api/v2/tv/{id}",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/movie/{id}",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/tv/{id}",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/subject/{id}",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/rexxar/api/v2/subject_collection/{name}/items",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/subject_collection/{name}/items",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/image-proxy",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/api/douban-api/page",
+      "auth": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/douban-api/status",
+      "auth": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/douban-api/unban",
+      "auth": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/douban-api/cache/clear",
+      "auth": "admin"
+    }
+  ],
+  "page": {
+    "title": "豆瓣API",
+    "path": "/api/douban-api/page",
+    "icon": "film"
+  },
+  "config": [
+    {
+      "key": "upstreamBase",
+      "type": "string",
+      "label": "豆瓣上游地址",
+      "description": "默认使用 https://m.douban.com。仅在需要切换到兼容反代时修改。",
+      "default": "https://m.douban.com",
+      "required": true,
+      "maxLength": 500
+    },
+    {
+      "key": "requestTimeoutSec",
+      "type": "int",
+      "label": "请求超时（秒）",
+      "description": "单次豆瓣或 IMDb 请求的最长等待时间。",
+      "default": 15,
+      "min": 3,
+      "max": 60
+    },
+    {
+      "key": "useNovaProxy",
+      "type": "bool",
+      "label": "跟随 Nova 代理",
+      "description": "默认关闭，插件直接访问豆瓣。仅在当前网络必须经 Nova 代理才能访问外网时开启。",
+      "default": false
+    },
+    {
+      "key": "minRequestIntervalMs",
+      "type": "int",
+      "label": "请求间隔（毫秒）",
+      "description": "豆瓣上游请求之间的最小间隔，避免瞬时并发触发风控。",
+      "default": 300,
+      "min": 0,
+      "max": 5000
+    },
+    {
+      "key": "metadataEnabled",
+      "type": "bool",
+      "label": "启用元数据补全",
+      "description": "媒体库启用本插件后，用豆瓣数据补全缺失的标题、简介、评分、类型、国家和海报。",
+      "default": true
+    }
+  ],
+  "memoryLimitMb": 96,
+  "metadata": {
+    "types": [
+      "Movie",
+      "Series"
+    ],
+    "timeoutSec": 20,
+    "concurrency": 2
+  }
+}

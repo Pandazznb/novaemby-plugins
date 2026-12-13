@@ -1,0 +1,117 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func newTestApplication(t *testing.T, base string) *application {
+	t.Helper()
+	dir := t.TempDir()
+	cache, err := openCache(filepath.Join(dir, "cache.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := openState(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &application{
+		settings: settings{
+			upstreamBase:       base,
+			requestTimeout:     time.Second,
+			minRequestInterval: 0,
+			metadataEnabled:    true,
+		},
+		client: &http.Client{Timeout: 2 * time.Second},
+		cache:  cache,
+		state:  state,
+	}
+	app.upstream = &upstreamClient{app: app}
+	return app
+}
+
+func TestCachedResourceUsesFreshCache(t *testing.T) {
+	app := newTestApplication(t, "http://example.invalid")
+	var calls atomic.Int64
+	loader := func(context.Context, string) (cacheEntry, error) {
+		calls.Add(1)
+		return cacheEntry{Body: `{"ok":true}`, ContentType: "application/json"}, nil
+	}
+	first, err := app.getCachedResource(context.Background(), "test", time.Hour, "application/json", loader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := app.getCachedResource(context.Background(), "test", time.Hour, "application/json", loader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.state != "miss" || second.state != "hit" || calls.Load() != 1 {
+		t.Fatalf("states=%s/%s calls=%d", first.state, second.state, calls.Load())
+	}
+}
+
+func TestCachedResourceFallsBackDuringCooldown(t *testing.T) {
+	app := newTestApplication(t, "http://example.invalid")
+	if err := app.cache.set("old", cacheEntry{Body: `{"cached":true}`}, -time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	app.state.block("test", time.Minute)
+	result, err := app.getCachedResource(context.Background(), "old", time.Hour, "application/json",
+		func(context.Context, string) (cacheEntry, error) {
+			t.Fatal("loader should not be called during cooldown")
+			return cacheEntry{}, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.state != "stale" || result.entry.Body != `{"cached":true}` {
+		t.Fatalf("unexpected result: %#v", result)
+	}
+}
+
+func TestForbiddenResponseStartsCooldown(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	}))
+	defer server.Close()
+	app := newTestApplication(t, server.URL)
+	app.client = server.Client()
+
+	_, err := app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/1", "application/json")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	until, reason, count := app.state.cooldown()
+	if until.IsZero() || reason == "" || count != 1 {
+		t.Fatalf("cooldown = %v %q %d", until, reason, count)
+	}
+	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 2 || snapshot.Counters.UpstreamFailed != 1 {
+		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
+	}
+}
+
+func TestRateLimitStartsCooldownImmediately(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+	app := newTestApplication(t, server.URL)
+	app.client = server.Client()
+
+	_, err := app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/1", "application/json")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if until, _, _ := app.state.cooldown(); until.IsZero() {
+		t.Fatal("expected cooldown")
+	}
+	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 1 {
+		t.Fatalf("upstream requests = %d", snapshot.Counters.UpstreamRequests)
+	}
+}
