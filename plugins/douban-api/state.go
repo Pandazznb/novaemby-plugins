@@ -10,16 +10,19 @@ import (
 )
 
 type counters struct {
-	HTTPRequests     uint64 `json:"httpRequests"`
-	UpstreamRequests uint64 `json:"upstreamRequests"`
-	UpstreamOK       uint64 `json:"upstreamOk"`
-	UpstreamFailed   uint64 `json:"upstreamFailed"`
-	CacheHits        uint64 `json:"cacheHits"`
-	CacheMisses      uint64 `json:"cacheMisses"`
-	StaleHits        uint64 `json:"staleHits"`
-	MetadataCalls    uint64 `json:"metadataCalls"`
-	MetadataFound    uint64 `json:"metadataFound"`
-	MetadataErrors   uint64 `json:"metadataErrors"`
+	HTTPRequests         uint64 `json:"httpRequests"`
+	UpstreamRequests     uint64 `json:"upstreamRequests"`
+	UpstreamOK           uint64 `json:"upstreamOk"`
+	UpstreamFailed       uint64 `json:"upstreamFailed"`
+	CacheHits            uint64 `json:"cacheHits"`
+	CacheMisses          uint64 `json:"cacheMisses"`
+	StaleHits            uint64 `json:"staleHits"`
+	MetadataCalls        uint64 `json:"metadataCalls"`
+	MetadataFound        uint64 `json:"metadataFound"`
+	MetadataUnmatched    uint64 `json:"metadataUnmatched"`
+	MetadataUnrecognized uint64 `json:"metadataUnrecognized"`
+	MetadataFailed       uint64 `json:"metadataFailed"`
+	MetadataErrors       uint64 `json:"metadataErrors,omitempty"`
 }
 
 type recentRequest struct {
@@ -32,6 +35,7 @@ type recentRequest struct {
 	Status     int    `json:"status"`
 	DurationMS int64  `json:"durationMs"`
 	Cache      string `json:"cache,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
@@ -143,8 +147,19 @@ func (s *stateStore) recordRequest(method, path string, status int, duration tim
 	s.mu.Unlock()
 }
 
-func (s *stateStore) recordMetadata(detail string, status int, duration time.Duration, errText string) {
+func (s *stateStore) recordMetadata(detail string, outcome metadataOutcome, status int, duration time.Duration, errText string) {
 	s.mu.Lock()
+	switch outcome {
+	case metadataFound:
+		s.data.Counters.MetadataFound++
+	case metadataUnmatched:
+		s.data.Counters.MetadataUnmatched++
+	case metadataUnrecognized:
+		s.data.Counters.MetadataUnrecognized++
+	case metadataFailed:
+		s.data.Counters.MetadataFailed++
+		s.data.Counters.MetadataErrors++
+	}
 	s.appendRecentLocked(recentRequest{
 		At:         time.Now().UnixMilli(),
 		Action:     "元数据补全",
@@ -154,6 +169,7 @@ func (s *stateStore) recordMetadata(detail string, status int, duration time.Dur
 		Path:       "metadata",
 		Status:     status,
 		DurationMS: duration.Milliseconds(),
+		Outcome:    string(outcome),
 		Error:      errText,
 	})
 	s.markDirtyLocked()

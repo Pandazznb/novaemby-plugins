@@ -91,7 +91,8 @@ func TestForbiddenResponseStartsCooldown(t *testing.T) {
 	if until.IsZero() || reason == "" || count != 1 {
 		t.Fatalf("cooldown = %v %q %d", until, reason, count)
 	}
-	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 2 || snapshot.Counters.UpstreamFailed != 1 {
+	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 2 ||
+		snapshot.Counters.UpstreamFailed != 2 || snapshot.Counters.UpstreamOK != 0 {
 		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
 	}
 }
@@ -111,7 +112,38 @@ func TestRateLimitStartsCooldownImmediately(t *testing.T) {
 	if until, _, _ := app.state.cooldown(); until.IsZero() {
 		t.Fatal("expected cooldown")
 	}
-	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 1 {
-		t.Fatalf("upstream requests = %d", snapshot.Counters.UpstreamRequests)
+	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 1 ||
+		snapshot.Counters.UpstreamFailed != 1 || snapshot.Counters.UpstreamOK != 0 {
+		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
+	}
+}
+
+func TestForbiddenRetryCountsEachAttempt(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	app := newTestApplication(t, server.URL)
+	app.client = server.Client()
+
+	result, err := app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/1", "application/json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(result.body) != `{"ok":true}` {
+		t.Fatalf("body = %q", result.body)
+	}
+	snapshot := app.state.snapshot()
+	if snapshot.Counters.UpstreamRequests != 2 || snapshot.Counters.UpstreamOK != 1 || snapshot.Counters.UpstreamFailed != 1 {
+		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
+	}
+	if snapshot.Counters.UpstreamOK+snapshot.Counters.UpstreamFailed != snapshot.Counters.UpstreamRequests {
+		t.Fatalf("upstream outcome total does not match requests: %#v", snapshot.Counters)
 	}
 }

@@ -97,6 +97,7 @@ const doubanPage = `<!doctype html>
   td.source { white-space: normal; min-width: 150px; max-width: 240px; color: var(--muted); }
   .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
   .error { color: var(--red); }
+  .warning-text { color: var(--amber); }
   .empty { padding: 28px 16px; color: var(--muted); text-align: center; }
   .message { min-height: 20px; margin-top: 10px; color: var(--muted); }
   .message.err { color: var(--red); }
@@ -175,7 +176,7 @@ const doubanPage = `<!doctype html>
           <div class="row"><span class="row-label">API 入口</span><span class="row-value" id="apiListen">-</span></div>
           <div class="row"><span class="row-label">豆瓣请求</span><span class="row-value" id="upstreamStats">-</span></div>
           <div class="row"><span class="row-label">缓存命中 / 未命中 / 旧缓存</span><span class="row-value" id="cacheStats">-</span></div>
-          <div class="row"><span class="row-label">元数据错误</span><span class="row-value" id="metadataErrors">-</span></div>
+          <div class="row"><span class="row-label">元数据结果</span><span class="row-value" id="metadataResults">-</span></div>
           <div class="row"><span class="row-label">冷却次数</span><span class="row-value" id="blockCount">-</span></div>
         </div>
         <div class="actions">
@@ -254,6 +255,24 @@ const doubanPage = `<!doctype html>
     msg.className = "message" + (error ? " err" : "")
   }
 
+  function requestStatus(item) {
+    if (item.action === "元数据补全" || item.method === "META") {
+      const labels = { found: "成功", unmatched: "未匹配", unrecognized: "未识别", failed: "失败" }
+      if (item.outcome && labels[item.outcome]) return labels[item.outcome]
+    }
+    return String(item.status || "-")
+  }
+
+  function requestStatusClass(item) {
+    if (item.outcome === "failed" || Number(item.status) >= 500) return "error"
+    if (item.outcome === "unmatched" || item.outcome === "unrecognized") return "warning-text"
+    return Number(item.status) >= 400 ? "error" : ""
+  }
+
+  function requestErrorClass(item) {
+    return item.outcome === "unmatched" || item.outcome === "unrecognized" ? "warning-text" : "error"
+  }
+
   function renderRecent(items) {
     if (!Array.isArray(items) || items.length === 0) {
       $("recentWrap").innerHTML = '<div class="empty">暂无请求</div>'
@@ -261,14 +280,14 @@ const doubanPage = `<!doctype html>
     }
     const rows = items.slice().reverse().map((item) => {
       const cache = cacheLabel(item.cache)
-      const statusClass = Number(item.status) >= 400 ? "error" : ""
-      const error = item.error ? '<div class="error detail">' + escapeHTML(item.error) + '</div>' : ""
+      const statusClass = requestStatusClass(item)
+      const error = item.error ? '<div class="' + requestErrorClass(item) + ' detail">' + escapeHTML(item.error) + '</div>' : ""
       return '<tr>' +
         '<td class="code">' + escapeHTML(time(item.at)) + '</td>' +
         '<td class="action">' + escapeHTML(requestAction(item)) + '</td>' +
         '<td class="detail code">' + escapeHTML(item.detail || item.path || "-") + '</td>' +
         '<td class="source">' + escapeHTML(sourceLabel(item)) + '</td>' +
-        '<td class="' + statusClass + '">' + escapeHTML(String(item.status || "-")) + error + '</td>' +
+        '<td class="' + statusClass + '">' + escapeHTML(requestStatus(item)) + error + '</td>' +
         '<td>' + escapeHTML(cache) + '</td>' +
         '<td>' + number(item.durationMs) + ' ms</td>' +
       '</tr>'
@@ -338,9 +357,9 @@ const doubanPage = `<!doctype html>
       $("metadataCalls").textContent = "调用 " + number(counters.metadataCalls)
       $("version").textContent = "v" + (data.pluginVersion || "-")
       $("apiListen").textContent = "Nova 主入口"
-      $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamFailed) + " 失败"
+      $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamFailed) + " 失败 / " + number(counters.upstreamRequests) + " 请求"
       $("cacheStats").textContent = number(hit) + " / " + number(miss) + " / " + number(stale)
-      $("metadataErrors").textContent = number(counters.metadataErrors)
+      $("metadataResults").textContent = "成功 " + number(counters.metadataFound) + " / 未匹配 " + number(counters.metadataUnmatched) + " / 未识别 " + number(counters.metadataUnrecognized) + " / 失败 " + number(counters.metadataFailed)
       $("blockCount").textContent = number(cooldown.blockCount)
 
       if (cooldown.active) {

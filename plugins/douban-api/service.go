@@ -182,7 +182,11 @@ func (a *application) getIMDbDetail(ctx context.Context, imdbID string) (cacheRe
 		func(ctx context.Context, accept string) (cacheEntry, error) {
 			meta, err := a.fetchIMDbMeta(ctx, imdbID)
 			if err != nil {
-				return cacheEntry{}, newHTTPError(http.StatusNotFound, "未找到 IMDb 条目")
+				var he *httpError
+				if errors.As(err, &he) && he.status == http.StatusNotFound {
+					return cacheEntry{}, newHTTPError(http.StatusNotFound, "未找到 IMDb 条目")
+				}
+				return cacheEntry{}, err
 			}
 			query := url.Values{}
 			query.Set("q", firstNonEmpty(meta.Name, meta.OriginalName))
@@ -298,6 +302,9 @@ func (a *application) searchAndDetail(ctx context.Context, name, originalName, k
 	if err != nil {
 		return nil, err
 	}
-	obj, _ := payload.(map[string]any)
+	obj, ok := payload.(map[string]any)
+	if !ok || obj == nil {
+		return nil, fmt.Errorf("豆瓣详情接口返回格式异常")
+	}
 	return obj, nil
 }

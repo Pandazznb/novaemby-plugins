@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.11",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.11/douban-api-0.1.11.zip",
+          "sha256": "6349c7a238b2d568ecf30fec8d2d6f1ee9c13e54d581dc1be39b34c7a470f19d",
+          "size": 5646098,
+          "changelog": "元数据结果拆分为成功、未匹配、未识别、失败；未匹配不再计入技术错误；最近请求显示中文结果。豆瓣上游每次实际请求都分别计入成功或失败，403 重试后请求总数仍等于成功数与失败数之和。",
+          "releasedAt": 1797206035
+        },
+        {
           "version": "0.1.10",
           "protocol": 1,
           "minServerVersion": "0.17.89",

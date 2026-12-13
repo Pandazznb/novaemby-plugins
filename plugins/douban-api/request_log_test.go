@@ -108,12 +108,25 @@ func TestRecordMetadataOutcome(t *testing.T) {
 	}
 	defer state.close()
 
-	state.recordMetadata("电影《大山里的孩子》 (2018)", http.StatusOK, time.Second, "")
+	state.recordMetadata("电影《大山里的孩子》 (2018)", metadataFound, http.StatusOK, time.Second, "")
+	state.recordMetadata("电影《不存在》 (2020)", metadataUnmatched, http.StatusNotFound, time.Second, "未匹配：未找到可信豆瓣条目")
+	state.recordMetadata("电影《无标题》", metadataUnrecognized, http.StatusUnprocessableEntity, time.Second, "未识别：缺少可用标题或有效 ID")
+	state.recordMetadata("电影《请求失败》", metadataFailed, http.StatusBadGateway, time.Second, "豆瓣上游请求失败")
 	snapshot := state.snapshot()
 	if snapshot.Counters.HTTPRequests != 0 {
 		t.Fatalf("metadata must not increment httpRequests: %d", snapshot.Counters.HTTPRequests)
 	}
-	if len(snapshot.RecentRequests) != 1 || snapshot.RecentRequests[0].Action != "元数据补全" {
+	if snapshot.Counters.MetadataFound != 1 || snapshot.Counters.MetadataUnmatched != 1 ||
+		snapshot.Counters.MetadataUnrecognized != 1 || snapshot.Counters.MetadataFailed != 1 ||
+		snapshot.Counters.MetadataErrors != 1 {
+		t.Fatalf("metadata counters = %#v", snapshot.Counters)
+	}
+	if len(snapshot.RecentRequests) != 4 || snapshot.RecentRequests[0].Action != "元数据补全" {
 		t.Fatalf("recent requests = %#v", snapshot.RecentRequests)
+	}
+	if snapshot.RecentRequests[1].Outcome != string(metadataUnmatched) ||
+		snapshot.RecentRequests[2].Outcome != string(metadataUnrecognized) ||
+		snapshot.RecentRequests[3].Outcome != string(metadataFailed) {
+		t.Fatalf("recent metadata outcomes = %#v", snapshot.RecentRequests)
 	}
 }

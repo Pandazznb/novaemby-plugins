@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +18,15 @@ var (
 	hourPattern   = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(?:小时|h)`)
 )
 
+type metadataOutcome string
+
+const (
+	metadataFound        metadataOutcome = "found"
+	metadataUnmatched    metadataOutcome = "unmatched"
+	metadataUnrecognized metadataOutcome = "unrecognized"
+	metadataFailed       metadataOutcome = "failed"
+)
+
 func (a *application) metadata(h *sdk.Host, r *sdk.MetadataRequest) (out *sdk.Metadata, resultErr error) {
 	cfg, _, _, state, _ := a.runtime()
 	if !cfg.metadataEnabled {
@@ -27,72 +37,157 @@ func (a *application) metadata(h *sdk.Host, r *sdk.MetadataRequest) (out *sdk.Me
 	}
 	started := time.Now()
 	state.addCounter(func(s *counters) { s.MetadataCalls++ })
+	outcome := metadataUnrecognized
+	detailErr := ""
 	defer func() {
-		status := http.StatusOK
-		errText := ""
-		if resultErr != nil {
-			status = http.StatusInternalServerError
-			var he *httpError
-			if errors.As(resultErr, &he) {
-				status = he.status
-			}
-			errText = resultErr.Error()
-		} else if out == nil {
-			status = http.StatusNotFound
-			errText = "未找到匹配条目"
+		status := metadataStatus(outcome)
+		if outcome == metadataFailed {
+			status = metadataFailureStatus(resultErr)
 		}
-		state.recordMetadata(metadataDetail(r), status, time.Since(started), errText)
+		state.recordMetadata(metadataDetail(r), outcome, status, time.Since(started), metadataLogMessage(outcome, detailErr))
 	}()
 
-	kind := "movie"
-	if r.Type == "Series" {
-		kind = "tv"
-	}
-	var data map[string]any
-	var err error
-	if id := providerID(r.ProviderIDs, "Douban"); doubanIDPattern.MatchString(id) {
-		var result cacheResult
-		result, err = a.getDetail(r.Context, id, kind)
-		if err == nil {
-			var payload any
-			payload, err = parseJSONBody([]byte(result.entry.Body))
-			if err == nil {
-				data, _ = payload.(map[string]any)
-			}
-		}
-	} else if imdbID := providerID(r.ProviderIDs, "Imdb"); imdbIDPattern.MatchString(imdbID) {
-		var result cacheResult
-		result, err = a.getIMDbDetail(r.Context, strings.ToLower(imdbID))
-		if err == nil {
-			var payload any
-			payload, err = parseJSONBody([]byte(result.entry.Body))
-			if err == nil {
-				data, _ = payload.(map[string]any)
-			}
-		}
-	} else {
-		data, err = a.searchAndDetail(r.Context, r.Name, r.OriginalTitle, kind, r.Year)
-	}
+	data, resolvedOutcome, err := a.resolveMetadata(r.Context, r)
+	outcome = resolvedOutcome
 	if err != nil {
-		state.addCounter(func(s *counters) { s.MetadataErrors++ })
-		var he *httpError
-		if errors.As(err, &he) && he.status == http.StatusNotFound {
-			h.Debug("豆瓣未找到匹配条目", "type", r.Type, "name", r.Name, "year", r.Year)
+		detailErr = err.Error()
+		if outcome == metadataUnmatched {
+			if h != nil {
+				h.Debug("豆瓣未匹配到可信条目", "type", r.Type, "name", r.Name, "year", r.Year, "reason", err.Error())
+			}
 			return nil, nil
 		}
-		h.Warn("豆瓣元数据补全失败", "type", r.Type, "name", r.Name, "error", err.Error())
+		if h != nil {
+			h.Warn("豆瓣元数据补全失败", "type", r.Type, "name", r.Name, "error", err.Error())
+		}
 		return nil, err
 	}
 	if data == nil {
+		if outcome == metadataFound {
+			outcome = metadataUnmatched
+		}
 		return nil, nil
 	}
 	id := firstNonEmpty(providerID(r.ProviderIDs, "Douban"), stringValue(data["id"]))
 	out = metadataFromDouban(data, id)
 	if out == nil {
+		outcome = metadataUnrecognized
+		detailErr = "豆瓣数据缺少可用标题"
 		return nil, nil
 	}
-	state.addCounter(func(s *counters) { s.MetadataFound++ })
+	outcome = metadataFound
 	return out, nil
+}
+
+func (a *application) resolveMetadata(ctx context.Context, r *sdk.MetadataRequest) (map[string]any, metadataOutcome, error) {
+	kind := "movie"
+	if r.Type == "Series" {
+		kind = "tv"
+	}
+	if id := providerID(r.ProviderIDs, "Douban"); doubanIDPattern.MatchString(id) {
+		result, err := a.getDetail(ctx, id, kind)
+		if err != nil {
+			return nil, metadataOutcomeForError(err), err
+		}
+		data, err := metadataObject(result.entry.Body)
+		if err != nil {
+			return nil, metadataFailed, err
+		}
+		return data, metadataFound, nil
+	}
+	if imdbID := providerID(r.ProviderIDs, "Imdb"); imdbIDPattern.MatchString(imdbID) {
+		result, err := a.getIMDbDetail(ctx, strings.ToLower(imdbID))
+		if err != nil {
+			return nil, metadataOutcomeForError(err), err
+		}
+		data, err := metadataObject(result.entry.Body)
+		if err != nil {
+			return nil, metadataFailed, err
+		}
+		return data, metadataFound, nil
+	}
+	if strings.TrimSpace(r.Name) == "" && strings.TrimSpace(r.OriginalTitle) == "" {
+		return nil, metadataUnrecognized, nil
+	}
+	data, err := a.searchAndDetail(ctx, r.Name, r.OriginalTitle, kind, r.Year)
+	if err != nil {
+		return nil, metadataOutcomeForError(err), err
+	}
+	if data == nil {
+		return nil, metadataUnmatched, nil
+	}
+	return data, metadataFound, nil
+}
+
+func metadataObject(body string) (map[string]any, error) {
+	payload, err := parseJSONBody([]byte(body))
+	if err != nil {
+		return nil, err
+	}
+	data, ok := payload.(map[string]any)
+	if !ok || data == nil {
+		return nil, fmt.Errorf("豆瓣详情接口返回格式异常")
+	}
+	return data, nil
+}
+
+func metadataOutcomeForError(err error) metadataOutcome {
+	var he *httpError
+	if errors.As(err, &he) {
+		switch he.status {
+		case http.StatusNotFound:
+			return metadataUnmatched
+		case http.StatusBadRequest:
+			return metadataUnrecognized
+		}
+	}
+	return metadataFailed
+}
+
+func metadataStatus(outcome metadataOutcome) int {
+	switch outcome {
+	case metadataFound:
+		return http.StatusOK
+	case metadataUnmatched:
+		return http.StatusNotFound
+	case metadataUnrecognized:
+		return http.StatusUnprocessableEntity
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+func metadataFailureStatus(err error) int {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.status
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return http.StatusGatewayTimeout
+	}
+	if errors.Is(err, context.Canceled) {
+		return http.StatusRequestTimeout
+	}
+	return http.StatusInternalServerError
+}
+
+func metadataLogMessage(outcome metadataOutcome, detailErr string) string {
+	switch outcome {
+	case metadataFound:
+		return ""
+	case metadataUnmatched:
+		if detailErr != "" {
+			return "未匹配：" + detailErr
+		}
+		return "未匹配：未找到可信豆瓣条目"
+	case metadataUnrecognized:
+		if detailErr != "" {
+			return "未识别：" + detailErr
+		}
+		return "未识别：缺少可用标题或有效 ID"
+	default:
+		return detailErr
+	}
 }
 
 func metadataFromDouban(data map[string]any, fallbackID string) *sdk.Metadata {

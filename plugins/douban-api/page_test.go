@@ -16,7 +16,13 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"<th>详情</th>",
 		"<th>来源</th>",
 		"function sourceLabel(item)",
+		"function requestStatus(item)",
 		"number(counters.upstreamOk)",
+		"number(counters.metadataUnmatched)",
+		"number(counters.metadataUnrecognized)",
+		"number(counters.metadataFailed)",
+		"未匹配",
+		"未识别",
 	} {
 		if !strings.Contains(doubanPage, want) {
 			t.Fatalf("doubanPage does not contain %q", want)
@@ -24,6 +30,9 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 	}
 	if strings.Contains(doubanPage, "counters.upstreamOK") {
 		t.Fatal("doubanPage must read the upstreamOk counter with the exact JSON field name")
+	}
+	if strings.Contains(doubanPage, "counters.metadataErrors") {
+		t.Fatal("doubanPage must not use the legacy mixed metadataErrors counter")
 	}
 	if strings.Contains(doubanPage, "escapeHTML(item.source") {
 		t.Fatal("request log must not render the stored source verbatim")

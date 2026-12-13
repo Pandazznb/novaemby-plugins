@@ -1,7 +1,12 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/Mzxya/novaemby-plugins/sdk"
 )
 
 func TestMetadataFromDouban(t *testing.T) {
@@ -53,5 +58,130 @@ func TestParseRuntimeMinutes(t *testing.T) {
 		if got := parseRuntimeMinutes(value); got != expected {
 			t.Errorf("parseRuntimeMinutes(%q) = %d, want %d", value, got, expected)
 		}
+	}
+}
+
+func TestMetadataClassifiesOutcomes(t *testing.T) {
+	tests := []struct {
+		name string
+		req  *sdk.MetadataRequest
+		path string
+		code int
+		body string
+		want metadataOutcome
+	}{
+		{
+			name: "found",
+			req: &sdk.MetadataRequest{
+				Type:        "Movie",
+				ProviderIDs: map[string]string{"Douban": "123"},
+			},
+			path: "/rexxar/api/v2/movie/123",
+			code: http.StatusOK,
+			body: `{"id":"123","title":"测试电影"}`,
+			want: metadataFound,
+		},
+		{
+			name: "unmatched search",
+			req: &sdk.MetadataRequest{
+				Type: "Movie",
+				Name: "不存在的电影",
+			},
+			path: "/rexxar/api/v2/search",
+			code: http.StatusOK,
+			body: `{"subjects":{"items":[]}}`,
+			want: metadataUnmatched,
+		},
+		{
+			name: "unmatched explicit id",
+			req: &sdk.MetadataRequest{
+				Type:        "Movie",
+				ProviderIDs: map[string]string{"Douban": "404"},
+			},
+			path: "/rexxar/api/v2/movie/404",
+			code: http.StatusNotFound,
+			body: `{"error":"not found"}`,
+			want: metadataUnmatched,
+		},
+		{
+			name: "unrecognized",
+			req: &sdk.MetadataRequest{
+				Type: "Movie",
+			},
+			want: metadataUnrecognized,
+		},
+		{
+			name: "failed",
+			req: &sdk.MetadataRequest{
+				Type:        "Movie",
+				ProviderIDs: map[string]string{"Douban": "500"},
+			},
+			path: "/rexxar/api/v2/movie/500",
+			code: http.StatusInternalServerError,
+			body: `{"error":"upstream failed"}`,
+			want: metadataFailed,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if test.path == "" {
+					t.Fatalf("unexpected upstream request: %s", r.URL.String())
+				}
+				if r.URL.Path != test.path {
+					t.Fatalf("request path = %q, want %q", r.URL.Path, test.path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(test.code)
+				_, _ = w.Write([]byte(test.body))
+			}))
+			defer server.Close()
+
+			app := newTestApplication(t, server.URL)
+			defer app.state.close()
+			app.client = server.Client()
+			test.req.Context = context.Background()
+
+			meta, err := app.metadata(nil, test.req)
+			if test.want == metadataFound {
+				if err != nil || meta == nil || meta.Name != "测试电影" {
+					t.Fatalf("metadata = %#v, err = %v", meta, err)
+				}
+			} else if test.want == metadataFailed {
+				if err == nil || meta != nil {
+					t.Fatalf("metadata = %#v, err = %v", meta, err)
+				}
+			} else if err != nil || meta != nil {
+				t.Fatalf("metadata = %#v, err = %v", meta, err)
+			}
+
+			snapshot := app.state.snapshot()
+			counters := snapshot.Counters
+			if counters.MetadataCalls != 1 {
+				t.Fatalf("metadataCalls = %d", counters.MetadataCalls)
+			}
+			switch test.want {
+			case metadataFound:
+				if counters.MetadataFound != 1 {
+					t.Fatalf("counters = %#v", counters)
+				}
+			case metadataUnmatched:
+				if counters.MetadataUnmatched != 1 || counters.MetadataErrors != 0 {
+					t.Fatalf("counters = %#v", counters)
+				}
+			case metadataUnrecognized:
+				if counters.MetadataUnrecognized != 1 || counters.MetadataErrors != 0 {
+					t.Fatalf("counters = %#v", counters)
+				}
+			case metadataFailed:
+				if counters.MetadataFailed != 1 || counters.MetadataErrors != 1 {
+					t.Fatalf("counters = %#v", counters)
+				}
+			}
+			if len(snapshot.RecentRequests) != 1 || snapshot.RecentRequests[0].Outcome != string(test.want) {
+				t.Fatalf("recent requests = %#v", snapshot.RecentRequests)
+			}
+		})
 	}
 }
