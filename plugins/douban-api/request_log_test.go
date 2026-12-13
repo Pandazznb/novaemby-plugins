@@ -17,7 +17,11 @@ func TestDescribeRequestSearch(t *testing.T) {
 		Path:   "/rexxar/api/v2/search/subjects",
 		Route:  "/rexxar/api/v2/search/subjects",
 		Query:  url.Values{"q": {"黑岛监狱"}, "type": {"tv"}},
-		Header: http.Header{"User-Agent": {"Infuse/8.0"}},
+		Header: http.Header{
+			"User-Agent": {"Infuse/8.0"},
+			"Referer":    {"https://example.com/library"},
+		},
+		RemoteAddr: "203.0.113.10:54321",
 	}
 	info := describeRequest(req)
 	if info.Action != "搜索豆瓣" {
@@ -26,8 +30,31 @@ func TestDescribeRequestSearch(t *testing.T) {
 	if !strings.Contains(info.Detail, "黑岛监狱") || !strings.Contains(info.Detail, "剧集") {
 		t.Fatalf("detail = %q", info.Detail)
 	}
-	if !strings.Contains(info.Source, "Nova 刮削") || !strings.Contains(info.Source, "Infuse") {
+	if info.Source != "Nova 刮削" {
 		t.Fatalf("source = %q", info.Source)
+	}
+}
+
+func TestDescribeSourceOnlyUsesBusinessCategory(t *testing.T) {
+	tests := []struct {
+		path string
+		want string
+	}{
+		{path: "/api/douban-api/status", want: "管理页"},
+		{path: "/rexxar/api/v2/movie/20438962", want: "Nova 刮削"},
+		{path: "/subject/20438962", want: "Nova 刮削"},
+		{path: "/image-proxy", want: "Nova 刮削"},
+		{path: "/custom/endpoint", want: "插件调用"},
+	}
+	for _, test := range tests {
+		req := &sdk.Request{
+			Path:       test.path,
+			Header:     http.Header{"User-Agent": {"VidHub/1.0"}},
+			RemoteAddr: "198.51.100.20:4321",
+		}
+		if got := describeSource(req); got != test.want {
+			t.Fatalf("describeSource(%q) = %q, want %q", test.path, got, test.want)
+		}
 	}
 }
 

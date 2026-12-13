@@ -15,10 +15,14 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"<th>操作</th>",
 		"<th>详情</th>",
 		"<th>来源</th>",
+		"function sourceLabel(item)",
 	} {
 		if !strings.Contains(doubanPage, want) {
 			t.Fatalf("doubanPage does not contain %q", want)
 		}
+	}
+	if strings.Contains(doubanPage, "escapeHTML(item.source") {
+		t.Fatal("request log must not render the stored source verbatim")
 	}
 }
 

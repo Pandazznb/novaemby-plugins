@@ -4,7 +4,7 @@ import (
 	"github.com/Mzxya/novaemby-plugins/sdk"
 )
 
-const pluginVersion = "0.1.8"
+const pluginVersion = "0.1.9"
 
 func main() {
 	app := &application{}

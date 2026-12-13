@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -158,80 +157,15 @@ func pathTail(route string) string {
 }
 
 func describeSource(r *sdk.Request) string {
-	parts := make([]string, 0, 3)
 	path := normalizedRoute(r.Path)
 	switch {
 	case strings.HasPrefix(path, "/api/douban-api/"):
-		parts = append(parts, "管理页")
+		return "管理页"
 	case strings.HasPrefix(path, "/rexxar/"), strings.HasPrefix(path, "/j/"), strings.HasPrefix(path, "/subject"), path == "/image-proxy":
-		parts = append(parts, "Nova 刮削")
+		return "Nova 刮削"
 	default:
-		parts = append(parts, "插件调用")
+		return "插件调用"
 	}
-	if client := shortUserAgent(r.Header.Get("User-Agent")); client != "" {
-		parts = append(parts, client)
-	}
-	if referer := refererHost(r.Header.Get("Referer")); referer != "" {
-		parts = append(parts, "来自 "+referer)
-	}
-	if remote := remoteHost(r.RemoteAddr); remote != "" && !isLoopback(remote) {
-		parts = append(parts, remote)
-	}
-	return strings.Join(parts, " · ")
-}
-
-func shortUserAgent(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	lower := strings.ToLower(value)
-	switch {
-	case strings.Contains(lower, "infuse"):
-		return "Infuse"
-	case strings.Contains(lower, "vidhub"):
-		return "VidHub"
-	case strings.Contains(lower, "nova"):
-		return "NovaEmby"
-	case strings.Contains(lower, "emby"):
-		return "Emby 客户端"
-	case strings.Contains(lower, "okhttp"):
-		return "Android 客户端"
-	case strings.Contains(lower, "curl"):
-		return "curl"
-	case strings.Contains(lower, "go-http-client"):
-		return "Go 客户端"
-	default:
-		return truncateText(value, 48)
-	}
-}
-
-func refererHost(value string) string {
-	parsed, err := url.Parse(strings.TrimSpace(value))
-	if err != nil {
-		return ""
-	}
-	return parsed.Hostname()
-}
-
-func remoteHost(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	host, _, err := net.SplitHostPort(value)
-	if err == nil {
-		return host
-	}
-	return strings.Trim(value, "[]")
-}
-
-func isLoopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 func metadataDetail(r *sdk.MetadataRequest) string {

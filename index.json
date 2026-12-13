@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.9",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.9/douban-api-0.1.9.zip",
+          "sha256": "e28004c03e55a84099170cbbcaee182804e619922087a1d9294e7ffbe17395b6",
+          "size": 5642500,
+          "changelog": "请求日志的来源栏仅显示“管理页”“Nova 刮削”“插件调用”，不再显示播放器、Referer、IP 等设备信息；历史日志在管理页自动按业务来源归类。",
+          "releasedAt": 1797203614
+        },
+        {
           "version": "0.1.8",
           "protocol": 1,
           "minServerVersion": "0.17.89",

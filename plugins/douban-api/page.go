@@ -267,7 +267,7 @@ const doubanPage = `<!doctype html>
         '<td class="code">' + escapeHTML(time(item.at)) + '</td>' +
         '<td class="action">' + escapeHTML(requestAction(item)) + '</td>' +
         '<td class="detail code">' + escapeHTML(item.detail || item.path || "-") + '</td>' +
-        '<td class="source">' + escapeHTML(item.source || legacySource(item)) + '</td>' +
+        '<td class="source">' + escapeHTML(sourceLabel(item)) + '</td>' +
         '<td class="' + statusClass + '">' + escapeHTML(String(item.status || "-")) + error + '</td>' +
         '<td>' + escapeHTML(cache) + '</td>' +
         '<td>' + number(item.durationMs) + ' ms</td>' +
@@ -292,9 +292,12 @@ const doubanPage = `<!doctype html>
     return "调用插件接口"
   }
 
-  function legacySource(item) {
+  function sourceLabel(item) {
     const path = String(item.path || "")
-    return path.startsWith("/api/douban-api/") ? "管理页" : "Nova 刮削"
+    const action = String(item.action || "")
+    if (path.startsWith("/api/douban-api/") || ["打开管理页", "读取管理页状态", "解除豆瓣冷却", "清空插件缓存"].includes(action)) return "管理页"
+    if (action === "元数据补全" || path.startsWith("/rexxar/") || path.startsWith("/j/") || path.startsWith("/subject") || path === "/image-proxy") return "Nova 刮削"
+    return "插件调用"
   }
 
   function cacheLabel(value) {
