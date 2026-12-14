@@ -28,6 +28,14 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"搜索操作、详情或路径",
 		"每页 200 条",
 		`<option value="50" selected>每页 50 条</option>`,
+		"数据代理测速",
+		"检测全部节点",
+		`id="proxyTestResults"`,
+		`id="proxyTestSummary"`,
+		"function renderProviderNodes(proxy)",
+		"function renderProxyAttempts(attempts, fastestProvider)",
+		"data.attempts",
+		"provider-chips",
 		"清空日志",
 		"/api/douban-api/logs?",
 		"logPrev",
@@ -59,6 +67,9 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 	}
 	if strings.Contains(doubanPage, "最多显示 30 条") {
 		t.Fatal("request log must not be limited to 30 entries")
+	}
+	if strings.Count(doubanPage, `id="clearLogs"`) != 1 {
+		t.Fatal("doubanPage must contain exactly one clearLogs control")
 	}
 }
 
@@ -95,17 +106,14 @@ func TestManifestVersionMatchesRuntime(t *testing.T) {
 		if field.Type != "select" {
 			t.Fatalf("doubanProxyMode type = %q, want select", field.Type)
 		}
-		values := make(map[string]bool, len(field.Options))
+		values := make([]string, 0, len(field.Options))
 		for _, option := range field.Options {
-			values[option.Value] = true
+			values = append(values, option.Value)
 		}
-		for _, want := range []string{
-			"auto", "direct", "server", "cors-proxy-zwei",
-			"cmliussss-cdn-tencent", "cmliussss-cdn-ali", "custom",
-		} {
-			if !values[want] {
-				t.Fatalf("doubanProxyMode is missing option %q", want)
-			}
+		want := "auto,custom,cmliussss-cdn-ali,cmliussss-cdn-tencent," +
+			"cors-proxy-zwei,direct,server"
+		if got := strings.Join(values, ","); got != want {
+			t.Fatalf("doubanProxyMode options = %q, want %q", got, want)
 		}
 	}
 	if !proxyFieldFound {

@@ -22,9 +22,9 @@ func TestDefaultAutoProviderOrder(t *testing.T) {
 	plan := state.plan(settings{doubanProxyMode: providerAuto}, time.Now())
 	want := []doubanProvider{
 		providerCmliussssAli,
-		providerDirect,
 		providerCmliussssTencent,
 		providerCorsZwei,
+		providerDirect,
 	}
 	if fmt.Sprint(plan) != fmt.Sprint(want) {
 		t.Fatalf("plan = %v, want %v", plan, want)
@@ -33,21 +33,39 @@ func TestDefaultAutoProviderOrder(t *testing.T) {
 		doubanProxyMode:   providerAuto,
 		doubanCustomProxy: "https://proxy.example/?url=",
 	}, time.Now())
-	if plan[0] != providerCustom {
-		t.Fatalf("custom provider should be tried first, got %v", plan)
+	wantWithCustom := []doubanProvider{
+		providerCustom,
+		providerCmliussssAli,
+		providerCmliussssTencent,
+		providerCorsZwei,
+		providerDirect,
+	}
+	if fmt.Sprint(plan) != fmt.Sprint(wantWithCustom) {
+		t.Fatalf("plan with custom = %v, want %v", plan, wantWithCustom)
 	}
 }
 
 func TestDetectionPlanIgnoresNegativeCacheAndIncludesCustom(t *testing.T) {
 	state := &doubanProxyState{}
 	state.recordFailure(providerCmliussssAli, "HTTP 429")
+	plan := state.detectionPlan(settings{doubanProxyMode: providerAuto})
+	want := []doubanProvider{
+		providerCmliussssAli,
+		providerCmliussssTencent,
+		providerCorsZwei,
+		providerDirect,
+	}
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("detection plan = %v, want %v", plan, want)
+	}
 	cfg := settings{
-		doubanProxyMode:   providerAuto,
+		doubanProxyMode:   providerDirect,
 		doubanCustomProxy: "https://proxy.example/fetch?url=",
 	}
-	plan := state.detectionPlan(cfg)
-	if len(plan) != 5 || plan[0] != providerCustom || plan[1] != providerCmliussssAli {
-		t.Fatalf("detection plan = %v", plan)
+	plan = state.detectionPlan(cfg)
+	want = append([]doubanProvider{providerCustom}, want...)
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("detection plan with custom = %v, want %v", plan, want)
 	}
 }
 
@@ -84,19 +102,26 @@ func TestResolveProviderURL(t *testing.T) {
 	}
 }
 
-func TestHealthyProviderBeforeProviderWithFailures(t *testing.T) {
+func TestProviderPlanSkipsNegativeCacheWithoutReordering(t *testing.T) {
 	state := &doubanProxyState{}
 	now := time.Now()
-	state.recordSuccess(providerCmliussssTencent, 80*time.Millisecond)
 	state.recordFailure(providerCmliussssTencent, "HTTP 429")
-	state.recordSuccess(providerDirect, 200*time.Millisecond)
+	state.recordSuccess(providerDirect, 10*time.Millisecond)
+	state.recordSuccess(providerCmliussssAli, 200*time.Millisecond)
 	plan := state.plan(settings{doubanProxyMode: providerAuto}, now)
-	if plan[0] != providerDirect || len(plan) != 3 {
-		t.Fatalf("healthy provider should be tried and bad provider skipped: %v", plan)
+	want := []doubanProvider{providerCmliussssAli, providerCorsZwei, providerDirect}
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("plan should keep fixed order and skip bad provider: %v, want %v", plan, want)
 	}
 	plan = state.plan(settings{doubanProxyMode: providerAuto}, now.Add(providerNegativeCacheTime+time.Second))
-	if len(plan) != 4 {
-		t.Fatalf("negative cached provider should restore after 90 seconds: %v", plan)
+	want = []doubanProvider{
+		providerCmliussssAli,
+		providerCmliussssTencent,
+		providerCorsZwei,
+		providerDirect,
+	}
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("negative cached provider should restore in order after 90 seconds: %v", plan)
 	}
 }
 
@@ -116,96 +141,75 @@ func TestFetchDoesNotSwitchProviderAfterNotFound(t *testing.T) {
 }
 
 func TestFetchFallsThroughToFallbackProvider(t *testing.T) {
-	var primaryCalls atomic.Int64
-	var fallbackCalls atomic.Int64
 	app := newTestApplication(t, "https://m.douban.com")
 	app.settings = settings{
 		upstreamBase: "https://m.douban.com", doubanProxyMode: providerAuto,
 		doubanCustomProxy: "https://proxy.test/proxy/{url}",
 		requestTimeout:    time.Second,
 	}
-	app.upstream.providers.recordSuccess(providerDirect, 10*time.Millisecond)
-	app.client = &http.Client{Transport: &providerTestTransport{
-		primaryCalls: &primaryCalls, fallbackCalls: &fallbackCalls,
-	}}
+	var hosts []string
+	app.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hosts = append(hosts, req.URL.Hostname())
+		status := http.StatusForbidden
+		body := "forbidden"
+		if req.URL.Hostname() == "m.douban.com" {
+			status = http.StatusOK
+			body = `{"ok":true}`
+		}
+		return &http.Response{
+			StatusCode: status,
+			Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	})}
 	result, err := app.upstream.fetch(context.Background(), "https://m.douban.com/rexxar/api/v2/movie/1", "application/json")
 	if err != nil || string(result.body) != `{"ok":true}` {
 		t.Fatalf("result = %q err = %v", result.body, err)
 	}
-	if primaryCalls.Load() != 2 || fallbackCalls.Load() != 1 {
-		t.Fatalf("provider wrapper did not isolate the fallback: primary=%d fallback=%d", primaryCalls.Load(), fallbackCalls.Load())
+	wantHosts := []string{
+		"proxy.test",
+		"m.douban.cmliussss.com",
+		"m.douban.cmliussss.net",
+		"ciao-cors.is-an.org",
+		"m.douban.com",
 	}
-}
-
-type providerTestTransport struct {
-	primaryCalls  *atomic.Int64
-	fallbackCalls *atomic.Int64
-}
-
-func (t *providerTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	status := http.StatusForbidden
-	body := "forbidden"
-	if req.URL.Hostname() == "proxy.test" {
-		t.fallbackCalls.Add(1)
-		status = http.StatusOK
-		body = `{"ok":true}`
-	} else {
-		t.primaryCalls.Add(1)
+	if fmt.Sprint(hosts) != fmt.Sprint(wantHosts) {
+		t.Fatalf("provider order = %v, want %v", hosts, wantHosts)
 	}
-	return &http.Response{
-		StatusCode: status,
-		Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Request:    req,
-	}, nil
 }
 
 func TestFetchSwitchesProviderAfterInvalidJSON(t *testing.T) {
-	var primaryCalls atomic.Int64
-	var fallbackCalls atomic.Int64
 	app := newTestApplication(t, "https://m.douban.com")
 	app.settings = settings{
 		upstreamBase: "https://m.douban.com", doubanProxyMode: providerAuto,
 		doubanCustomProxy: "https://proxy.test/proxy/{url}",
 		requestTimeout:    time.Second,
 	}
-	app.upstream.providers.recordFailure(providerCmliussssAli, "test skip")
-	app.upstream.providers.recordSuccess(providerCustom, 20*time.Millisecond)
-	app.upstream.providers.recordSuccess(providerDirect, 10*time.Millisecond)
-	app.client = &http.Client{Transport: &invalidJSONTransport{
-		primaryCalls: &primaryCalls, fallbackCalls: &fallbackCalls,
-	}}
+	var hosts []string
+	app.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hosts = append(hosts, req.URL.Hostname())
+		body := `{broken`
+		if req.URL.Hostname() != "proxy.test" {
+			body = `{"ok":true}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	})}
 	result, err := app.upstream.fetch(context.Background(), "https://m.douban.com/rexxar/api/v2/movie/1", "application/json")
 	if err != nil || string(result.body) != `{"ok":true}` {
 		t.Fatalf("result = %q err = %v", result.body, err)
 	}
-	if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
-		t.Fatalf("calls primary=%d fallback=%d", primaryCalls.Load(), fallbackCalls.Load())
+	wantHosts := []string{"proxy.test", "m.douban.cmliussss.com"}
+	if fmt.Sprint(hosts) != fmt.Sprint(wantHosts) {
+		t.Fatalf("provider order = %v, want %v", hosts, wantHosts)
 	}
-}
-
-type invalidJSONTransport struct {
-	primaryCalls  *atomic.Int64
-	fallbackCalls *atomic.Int64
-}
-
-func (t *invalidJSONTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	status := http.StatusOK
-	body := "<html>invalid</html>"
-	if req.URL.Hostname() == "proxy.test" {
-		t.fallbackCalls.Add(1)
-		body = `{"ok":true}`
-	} else {
-		t.primaryCalls.Add(1)
-	}
-	return &http.Response{
-		StatusCode: status,
-		Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Request:    req,
-	}, nil
 }
 
 func TestAllProvidersForbiddenStartsCooldown(t *testing.T) {
@@ -228,7 +232,9 @@ func TestAllProvidersForbiddenStartsCooldown(t *testing.T) {
 }
 
 func TestProxyTestAPIUsesProviderAndIsAdminOnly(t *testing.T) {
+	var probeCalls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		probeCalls.Add(1)
 		if req.URL.Path != "/rexxar/api/v2/subject/recent_hot/movie" {
 			t.Errorf("probe path = %q", req.URL.Path)
 		}
@@ -246,11 +252,13 @@ func TestProxyTestAPIUsesProviderAndIsAdminOnly(t *testing.T) {
 	defer server.Close()
 	app := newTestApplication(t, server.URL)
 	app.client = server.Client()
-	app.settings.doubanProxyMode = providerDirect
 	app.state.block("测试冷却", time.Minute)
 	resp := app.handleProxyTest(&sdk.Request{Context: context.Background()})
 	if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), `"ok":true`) {
 		t.Fatalf("proxy test response = %d %s", resp.Status, resp.Body)
+	}
+	if probeCalls.Load() != 1 {
+		t.Fatalf("non-douban upstream probe calls = %d, want 1", probeCalls.Load())
 	}
 
 	dir := t.TempDir()
@@ -274,7 +282,7 @@ func TestProxyTestAPIUsesProviderAndIsAdminOnly(t *testing.T) {
 
 func TestProxyTestContinuesAfterProviderTimeout(t *testing.T) {
 	app := newTestApplication(t, "https://m.douban.com")
-	app.settings.requestTimeout = 40 * time.Millisecond
+	app.settings.requestTimeout = 120 * time.Millisecond
 	var directPath string
 	var directHeaders http.Header
 	app.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -282,8 +290,14 @@ func TestProxyTestContinuesAfterProviderTimeout(t *testing.T) {
 			<-req.Context().Done()
 			return nil, req.Context().Err()
 		}
-		directPath = req.URL.Path
-		directHeaders = req.Header.Clone()
+		switch req.URL.Hostname() {
+		case "m.douban.cmliussss.net":
+			time.Sleep(60 * time.Millisecond)
+		case "m.douban.com":
+			time.Sleep(30 * time.Millisecond)
+			directPath = req.URL.Path
+			directHeaders = req.Header.Clone()
+		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Status:     "200 OK",
@@ -298,19 +312,51 @@ func TestProxyTestContinuesAfterProviderTimeout(t *testing.T) {
 		t.Fatalf("proxy test response = %d %s", resp.Status, resp.Body)
 	}
 	var payload struct {
-		OK       bool                    `json:"ok"`
-		Provider doubanProvider          `json:"provider"`
-		Attempts []doubanProviderAttempt `json:"attempts"`
+		OK           bool                    `json:"ok"`
+		Provider     doubanProvider          `json:"provider"`
+		Attempts     []doubanProviderAttempt `json:"attempts"`
+		SuccessCount int                     `json:"successCount"`
+		FailureCount int                     `json:"failureCount"`
 	}
 	if err := json.Unmarshal(resp.Body, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if !payload.OK || payload.Provider != providerDirect || len(payload.Attempts) != 2 {
+	if !payload.OK || payload.SuccessCount != 3 || payload.FailureCount != 1 || len(payload.Attempts) != 4 {
 		t.Fatalf("payload = %#v", payload)
 	}
-	if payload.Attempts[0].Provider != providerCmliussssAli || payload.Attempts[0].OK ||
-		payload.Attempts[1].Provider != providerDirect || !payload.Attempts[1].OK {
+	wantOrder := []doubanProvider{
+		providerCmliussssAli,
+		providerCmliussssTencent,
+		providerCorsZwei,
+		providerDirect,
+	}
+	for index, want := range wantOrder {
+		if payload.Attempts[index].Provider != want {
+			t.Fatalf("attempts[%d] = %v, want %v", index, payload.Attempts[index], want)
+		}
+	}
+	if payload.Attempts[0].OK || payload.Attempts[0].Status != http.StatusGatewayTimeout ||
+		!strings.Contains(payload.Attempts[0].Reason, "超时") {
 		t.Fatalf("attempts = %#v", payload.Attempts)
+	}
+	for _, attempt := range payload.Attempts[1:] {
+		if !attempt.OK || attempt.Status != http.StatusOK {
+			t.Fatalf("successful attempt = %#v", attempt)
+		}
+	}
+	fastestProvider := doubanProvider("")
+	var fastestDuration int64
+	for _, attempt := range payload.Attempts {
+		if !attempt.OK {
+			continue
+		}
+		if fastestProvider == "" || attempt.DurationMs < fastestDuration {
+			fastestProvider = attempt.Provider
+			fastestDuration = attempt.DurationMs
+		}
+	}
+	if payload.Provider != fastestProvider || payload.Provider == providerCmliussssTencent {
+		t.Fatalf("provider = %q, want fastest successful node %q, not first success", payload.Provider, fastestProvider)
 	}
 	if directPath != "/rexxar/api/v2/subject/recent_hot/movie" {
 		t.Fatalf("direct probe path = %q", directPath)
@@ -318,6 +364,55 @@ func TestProxyTestContinuesAfterProviderTimeout(t *testing.T) {
 	if directHeaders.Get("Origin") != "https://movie.douban.com" ||
 		directHeaders.Get("Accept") != "application/json, text/plain, text/html, */*" {
 		t.Fatalf("direct probe headers = %#v", directHeaders)
+	}
+}
+
+func TestProxyTestReturnsAllAttemptsWhenAllFail(t *testing.T) {
+	app := newTestApplication(t, "https://m.douban.com")
+	app.settings.doubanCustomProxy = "https://proxy.test/fetch?url="
+	app.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		status := http.StatusForbidden
+		if req.URL.Hostname() == "m.douban.cmliussss.com" {
+			status = http.StatusTooManyRequests
+		}
+		return &http.Response{
+			StatusCode: status,
+			Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader("blocked")),
+			Request:    req,
+		}, nil
+	})}
+
+	resp := app.handleProxyTest(&sdk.Request{Context: context.Background()})
+	if resp.Status != http.StatusTooManyRequests {
+		t.Fatalf("proxy test response = %d %s", resp.Status, resp.Body)
+	}
+	var payload struct {
+		OK           bool                    `json:"ok"`
+		Attempts     []doubanProviderAttempt `json:"attempts"`
+		SuccessCount int                     `json:"successCount"`
+		FailureCount int                     `json:"failureCount"`
+	}
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	wantOrder := []doubanProvider{
+		providerCustom,
+		providerCmliussssAli,
+		providerCmliussssTencent,
+		providerCorsZwei,
+		providerDirect,
+	}
+	if payload.OK || payload.SuccessCount != 0 || payload.FailureCount != len(wantOrder) ||
+		len(payload.Attempts) != len(wantOrder) {
+		t.Fatalf("payload = %#v", payload)
+	}
+	for index, want := range wantOrder {
+		attempt := payload.Attempts[index]
+		if attempt.Provider != want || attempt.OK || attempt.Reason == "" {
+			t.Fatalf("attempts[%d] = %#v, want provider %v", index, attempt, want)
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mzxya/novaemby-plugins/sdk"
@@ -277,7 +278,11 @@ func (a *application) handleProxyTest(r *sdk.Request) *sdk.Response {
 	if upstream == nil {
 		return responseForError(newHTTPError(http.StatusServiceUnavailable, "豆瓣数据代理尚未初始化"))
 	}
-	if cfg.doubanProxyMode == providerAuto && !isDoubanSource(cfg.upstreamBase) {
+	if cfg.doubanProxyMode == "" {
+		cfg.doubanProxyMode = providerAuto
+	}
+	doubanSource := isDoubanSource(cfg.upstreamBase)
+	if cfg.doubanProxyMode == providerAuto && !doubanSource {
 		cfg.doubanProxyMode = providerDirect
 	}
 	target, err := buildDoubanProbeURL(cfg.upstreamBase)
@@ -290,68 +295,92 @@ func (a *application) handleProxyTest(r *sdk.Request) *sdk.Response {
 	}
 	attemptCfg := cfg
 	attemptCfg.requestTimeout = min(cfg.requestTimeout, proxyProbeTimeout)
-	attempts := make([]doubanProviderAttempt, 0, 5)
 	providers := []doubanProvider{providerDirect}
 	if upstream.providers != nil {
-		providers = upstream.providers.detectionPlan(cfg)
+		if doubanSource {
+			providers = upstream.providers.detectionPlan(cfg)
+		} else if cfg.doubanProxyMode != providerAuto && cfg.doubanProxyMode != providerDirect {
+			// 非豆瓣源站不会经过豆瓣 CDN 主机改写，只检测当前显式选择的代理。
+			providers = []doubanProvider{cfg.doubanProxyMode}
+		}
 	}
-	var lastErr error
-	var lastStatus int
-	for _, provider := range providers {
-		proxyTarget, err := resolveDoubanProviderURL(target, provider, attemptCfg.doubanCustomProxy)
-		if err != nil {
-			lastErr = err
-			attempts = append(attempts, doubanProviderAttempt{
+	attempts := make([]doubanProviderAttempt, len(providers))
+	var wg sync.WaitGroup
+	for i, provider := range providers {
+		wg.Add(1)
+		go func(index int, provider doubanProvider) {
+			defer wg.Done()
+			attempt := doubanProviderAttempt{
 				Provider: provider, ProviderName: providerLabel(provider),
-				OK: false, Reason: err.Error(),
-			})
-			continue
-		}
-		started := time.Now()
-		state.addCounter(func(s *counters) { s.UpstreamRequests++ })
-		result, _, err := upstream.fetchOnce(ctx, attemptCfg, proxyTarget, "application/json, text/plain, text/html, */*", true)
-		duration := time.Since(started)
-		attempt := doubanProviderAttempt{
-			Provider: provider, ProviderName: providerLabel(provider),
-			OK: err == nil, DurationMs: duration.Milliseconds(),
-		}
-		if err != nil {
-			state.addCounter(func(s *counters) { s.UpstreamFailed++ })
-			upstream.recordProviderFailure(provider, providerFailureReason(err))
-			attempt.Reason = providerFailureReason(err)
-			lastErr = err
-			var he *httpError
-			if errors.As(err, &he) {
-				attempt.Status = he.status
-				lastStatus = he.status
 			}
-			attempts = append(attempts, attempt)
+			proxyTarget, err := resolveDoubanProviderURL(target, provider, attemptCfg.doubanCustomProxy)
+			if err != nil {
+				attempt.Reason = err.Error()
+				attempts[index] = attempt
+				return
+			}
+			started := time.Now()
+			state.addCounter(func(s *counters) { s.UpstreamRequests++ })
+			_, _, err = upstream.fetchOnce(ctx, attemptCfg, proxyTarget, "application/json, text/plain, text/html, */*", true)
+			duration := time.Since(started)
+			attempt.OK = err == nil
+			attempt.DurationMs = duration.Milliseconds()
+			if err != nil {
+				state.addCounter(func(s *counters) { s.UpstreamFailed++ })
+				upstream.recordProviderFailure(provider, providerFailureReason(err))
+				attempt.Reason = providerFailureReason(err)
+				var he *httpError
+				if errors.As(err, &he) {
+					attempt.Status = he.status
+				}
+				attempts[index] = attempt
+				return
+			}
+			state.addCounter(func(s *counters) { s.UpstreamOK++ })
+			upstream.recordProviderSuccess(provider, duration)
+			attempt.Status = http.StatusOK
+			attempts[index] = attempt
+		}(i, provider)
+	}
+	wg.Wait()
+
+	fastestIndex := -1
+	successCount := 0
+	rateLimited := false
+	for i, attempt := range attempts {
+		if attempt.Status == http.StatusTooManyRequests {
+			rateLimited = true
+		}
+		if !attempt.OK {
 			continue
 		}
-		state.addCounter(func(s *counters) { s.UpstreamOK++ })
-		upstream.recordProviderSuccess(provider, duration)
-		attempt.Status = http.StatusOK
-		attempts = append(attempts, attempt)
+		successCount++
+		if fastestIndex < 0 || attempt.DurationMs < attempts[fastestIndex].DurationMs {
+			fastestIndex = i
+		}
+	}
+	if fastestIndex >= 0 {
+		fastest := attempts[fastestIndex]
 		return sdk.JSON(http.StatusOK, map[string]any{
 			"ok":           true,
-			"provider":     string(provider),
-			"providerName": providerLabel(provider),
-			"durationMs":   duration.Milliseconds(),
+			"provider":     string(fastest.Provider),
+			"providerName": fastest.ProviderName,
+			"durationMs":   fastest.DurationMs,
 			"attempts":     attempts,
-			"probeBytes":   len(result.body),
+			"successCount": successCount,
+			"failureCount": len(attempts) - successCount,
 		})
 	}
-	if lastErr == nil {
-		lastErr = newHTTPError(http.StatusBadGateway, "没有可检测的豆瓣数据代理节点")
-	}
 	responseStatus := http.StatusBadGateway
-	if lastStatus == http.StatusTooManyRequests {
+	if rateLimited {
 		responseStatus = http.StatusTooManyRequests
 	}
 	return sdk.JSON(responseStatus, map[string]any{
-		"ok":       false,
-		"error":    lastErr.Error(),
-		"attempts": attempts,
+		"ok":           false,
+		"error":        "所有候选豆瓣数据代理节点均不可用",
+		"attempts":     attempts,
+		"successCount": 0,
+		"failureCount": len(attempts),
 	})
 }
 

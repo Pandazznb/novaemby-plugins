@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -154,9 +153,9 @@ func defaultAutoProviders(custom string) []doubanProvider {
 	}
 	return append(providers,
 		providerCmliussssAli,
-		providerDirect,
 		providerCmliussssTencent,
 		providerCorsZwei,
+		providerDirect,
 	)
 }
 
@@ -229,25 +228,8 @@ func (s *doubanProxyState) plan(cfg settings, now time.Time) []doubanProvider {
 }
 
 func (s *doubanProxyState) detectionPlan(cfg settings) []doubanProvider {
-	providers := defaultAutoProviders(cfg.doubanCustomProxy)
-	mode := cfg.doubanProxyMode
-	if mode == "" {
-		mode = providerAuto
-	}
-	if mode == providerAuto {
-		return providers
-	}
-	if mode == providerDirect || mode == providerCustom {
-		return []doubanProvider{mode}
-	}
-	selected := mode
-	for i, provider := range providers {
-		if provider == selected {
-			providers = append(providers[:i], providers[i+1:]...)
-			break
-		}
-	}
-	return append([]doubanProvider{selected}, providers...)
+	// 测速始终返回完整候选列表，方便先比较再选择节点。
+	return defaultAutoProviders(cfg.doubanCustomProxy)
 }
 
 func (s *doubanProxyState) sortProviders(providers []doubanProvider, now time.Time) []doubanProvider {
@@ -258,30 +240,8 @@ func (s *doubanProxyState) sortProviders(providers []doubanProvider, now time.Ti
 		}
 	}
 	if len(available) == 0 {
-		available = append(available, providers...)
+		return append(available, providers...)
 	}
-	s.mu.Lock()
-	stats := make(map[doubanProvider]doubanProviderStats, len(available))
-	for _, provider := range available {
-		if value := s.stats[provider]; value != nil {
-			stats[provider] = *value
-		}
-	}
-	s.mu.Unlock()
-	sort.SliceStable(available, func(i, j int) bool {
-		left, leftOK := stats[available[i]]
-		right, rightOK := stats[available[j]]
-		if leftOK != rightOK {
-			return leftOK
-		}
-		if leftOK && !left.lastSuccess.Equal(right.lastSuccess) {
-			return left.lastSuccess.After(right.lastSuccess)
-		}
-		if leftOK && left.duration != right.duration {
-			return left.duration < right.duration
-		}
-		return false
-	})
 	return available
 }
 

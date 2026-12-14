@@ -37,6 +37,23 @@ https://github.com/Pandazznb/novaemby-plugins
 
 如果部署环境必须通过代理访问外网，可在插件配置中开启该选项。
 
+## 豆瓣数据代理
+
+设置中的豆瓣数据代理可选择智能自动、自定义代理、CMLiussss 阿里云 CDN、
+CMLiussss 腾讯云 CDN、Cors Proxy By Zwei、直连或兼容项“服务器代理”。
+
+智能自动按以下顺序尝试，并跳过短期失败节点：
+
+1. 自定义代理（已填写时）
+2. 豆瓣 CDN By CMLiussss（阿里云）
+3. 豆瓣 CDN By CMLiussss（腾讯云）
+4. Cors Proxy By Zwei
+5. 直连
+
+插件管理页的“数据代理测速”会并发检测全部候选节点，并逐项显示节点名称、
+HTTP 状态、耗时、失败原因以及本次最快的可用节点。Nova 的插件设置表单只支持
+配置字段，不能放置测速按钮，因此测速入口位于插件管理页。
+
 ## 构建
 
 ```bash

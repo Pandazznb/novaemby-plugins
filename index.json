@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.18",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.18/douban-api-0.1.18.zip",
+          "sha256": "baed007c4afacf742b1d979d2e6ff7737ac69e4d90a7218c06805649bab75e17",
+          "size": 5721265,
+          "changelog": "调整豆瓣数据代理下拉顺序为自定义代理、CMLiussss 阿里云、CMLiussss 腾讯云、Cors Proxy By Zwei、直连。智能自动按同一顺序尝试并跳过短期失败节点。插件管理页新增数据代理测速，可并发检测全部节点并展示状态、耗时和最快节点。",
+          "releasedAt": 1797273859
+        },
+        {
           "version": "0.1.17",
           "protocol": 1,
           "minServerVersion": "0.17.89",

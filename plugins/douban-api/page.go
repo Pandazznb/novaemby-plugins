@@ -68,16 +68,38 @@ const doubanPage = `<!doctype html>
   .row { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
   .row-label { color: var(--muted); }
   .row-value { text-align: right; overflow-wrap: anywhere; }
+  .provider-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .provider-chip { display: inline-flex; align-items: center; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--soft); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+  .provider-chip.bad { border-color: #7f1d1d; color: var(--red); }
   .cooldown { padding: 12px; border-radius: 6px; background: var(--soft); }
   .cooldown strong { display: block; margin-bottom: 3px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-  button { appearance: none; border: 1px solid var(--control-border); background: var(--panel); color: var(--text); border-radius: 6px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+  button { appearance: none; min-height: 40px; border: 1px solid var(--control-border); background: var(--panel); color: var(--text); border-radius: 6px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
   button:hover { background: var(--soft-hover); }
   button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
   button.primary:hover { background: color-mix(in oklch, var(--accent), var(--text) 10%); }
   button.danger { color: var(--red); }
   button:disabled { opacity: .55; cursor: wait; }
   button:focus-visible, .api-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .panel-head > div { min-width: 0; }
+  .panel-head button { flex: 0 0 auto; }
+  .proxy-test-panel { margin-top: 12px; }
+  .proxy-results { display: grid; }
+  .proxy-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 12px 16px; border-top: 1px solid var(--border); }
+  .proxy-result:first-child { border-top: 0; }
+  .proxy-result-main { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+  .proxy-order { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex: 0 0 26px; border-radius: 50%; background: var(--soft); color: var(--muted); font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .proxy-copy { min-width: 0; }
+  .proxy-name { font-weight: 650; overflow-wrap: anywhere; }
+  .proxy-detail { margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .proxy-state { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+  .proxy-badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 650; white-space: nowrap; }
+  .proxy-badge.fast { color: var(--on-accent); background: var(--accent); }
+  .proxy-badge.success { color: var(--green); background: var(--green-bg); }
+  .proxy-badge.failure { color: var(--red); background: var(--red-bg); }
+  .proxy-duration { font-variant-numeric: tabular-nums; font-weight: 650; white-space: nowrap; }
+  .proxy-reason { grid-column: 1 / -1; color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
+  .proxy-empty { padding: 20px 16px; color: var(--muted); text-align: center; }
   .table-wrap { overflow: auto; }
   table { width: 100%; border-collapse: collapse; min-width: 960px; }
   th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
@@ -104,6 +126,7 @@ const doubanPage = `<!doctype html>
     .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .split { grid-template-columns: 1fr; }
     .api-row { align-items: stretch; flex-direction: column; }
+    .provider-chips { justify-content: flex-start; }
     .log-toolbar { grid-template-columns: 1fr 1fr; }
     .log-toolbar input { grid-column: 1 / -1; }
   }
@@ -114,6 +137,9 @@ const doubanPage = `<!doctype html>
     .metric-value { font-size: 21px; }
     .row { align-items: flex-start; flex-direction: column; gap: 2px; }
     .row-value { text-align: left; }
+    .panel-head { align-items: flex-start; flex-wrap: wrap; }
+    .proxy-result { grid-template-columns: 1fr; }
+    .proxy-state { justify-content: flex-start; }
     .log-toolbar { grid-template-columns: 1fr; }
     .log-toolbar input { grid-column: auto; }
     .log-footer { align-items: stretch; flex-direction: column; }
@@ -178,14 +204,13 @@ const doubanPage = `<!doctype html>
         </div>
         <div class="rows" style="margin-top:14px">
           <div class="row"><span class="row-label">数据代理</span><span class="row-value" id="proxyMode">-</span></div>
-          <div class="row"><span class="row-label">代理节点</span><span class="row-value" id="proxyNodes">-</span></div>
+          <div class="row"><span class="row-label">代理节点</span><div class="row-value provider-chips" id="proxyNodes"><span class="subtitle">-</span></div></div>
           <div class="row"><span class="row-label">API 入口</span><span class="row-value" id="apiListen">-</span></div>
           <div class="row"><span class="row-label">豆瓣请求</span><span class="row-value" id="upstreamStats">-</span></div>
           <div class="row"><span class="row-label">缓存命中 / 未命中 / 旧缓存</span><span class="row-value" id="cacheStats">-</span></div>
           <div class="row"><span class="row-label">冷却次数</span><span class="row-value" id="blockCount">-</span></div>
         </div>
         <div class="actions">
-          <button class="primary" id="testProxy">检测数据代理</button>
           <button class="primary" id="unban">解除冷却</button>
           <button class="danger" id="clearCache">清空缓存</button>
           <button id="refresh">立即刷新</button>
@@ -205,6 +230,19 @@ const doubanPage = `<!doctype html>
         <div class="row"><span class="row-label">429 冷却</span><span class="row-value">30 分钟</span></div>
         <div class="row"><span class="row-label">验证页冷却</span><span class="row-value">6 小时</span></div>
       </div>
+    </div>
+  </section>
+
+  <section class="panel proxy-test-panel">
+    <div class="panel-head">
+      <div>
+        <div class="panel-title">数据代理测速</div>
+        <div class="subtitle" id="proxyTestSummary" aria-live="polite">尚未检测</div>
+      </div>
+      <button class="primary" id="testProxy" type="button">检测全部节点</button>
+    </div>
+    <div class="proxy-results" id="proxyTestResults">
+      <div class="proxy-empty">尚未检测</div>
     </div>
   </section>
 
@@ -421,6 +459,57 @@ const doubanPage = `<!doctype html>
     return labels[String(value || "")] || "-"
   }
 
+  function renderProviderNodes(proxy) {
+    const target = $("proxyNodes")
+    const providers = Array.isArray(proxy.providers) ? proxy.providers : []
+    if (!providers.length) {
+      target.textContent = "-"
+      return
+    }
+    target.innerHTML = providers.map((item) => {
+      const label = item.name || item.id || "节点"
+      const duration = item.durationMs !== undefined ? " " + number(item.durationMs) + " ms" : ""
+      return '<span class="provider-chip' + (item.bad ? " bad" : "") + '">' +
+        escapeHTML(label + duration + (item.bad ? "（暂跳）" : "")) +
+        '</span>'
+    }).join("")
+  }
+
+  function renderProxyAttempts(attempts, fastestProvider) {
+    const target = $("proxyTestResults")
+    if (!Array.isArray(attempts) || attempts.length === 0) {
+      target.innerHTML = '<div class="proxy-empty">没有检测结果</div>'
+      return
+    }
+    target.innerHTML = attempts.map((item, index) => {
+      const ok = Boolean(item.ok)
+      const fastest = ok && item.provider === fastestProvider
+      const badge = ok ? (fastest ? "最快" : "成功") : "失败"
+      const badgeClass = ok ? (fastest ? "fast" : "success") : "failure"
+      const detail = ok
+        ? "HTTP " + (Number(item.status) || 200)
+        : (Number(item.status) ? "HTTP " + Number(item.status) : "未发起请求")
+      const duration = ok || Number(item.durationMs) > 0 ? number(item.durationMs) + " ms" : "-"
+      const reason = !ok && item.reason
+        ? '<div class="proxy-reason">' + escapeHTML(item.reason) + '</div>'
+        : ""
+      return '<div class="proxy-result">' +
+        '<div class="proxy-result-main">' +
+          '<span class="proxy-order" aria-hidden="true">' + String(index + 1).padStart(2, "0") + '</span>' +
+          '<div class="proxy-copy">' +
+            '<div class="proxy-name">' + escapeHTML(item.providerName || item.provider || "节点") + '</div>' +
+            '<div class="proxy-detail">' + escapeHTML(detail) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="proxy-state">' +
+          '<span class="proxy-badge ' + badgeClass + '">' + badge + '</span>' +
+          '<span class="proxy-duration">' + duration + '</span>' +
+        '</div>' +
+        reason +
+      '</div>'
+    }).join("")
+  }
+
   function escapeHTML(value) {
     return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]))
   }
@@ -457,13 +546,7 @@ const doubanPage = `<!doctype html>
       $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamNotFound) + " 未找到 / " + number(counters.upstreamFailed) + " 失败 / " + number(counters.upstreamRequests) + " 请求"
       const proxy = data.doubanProxy || {}
       $("proxyMode").textContent = proxy.modeLabel || proxy.mode || "-"
-      $("proxyNodes").textContent = Array.isArray(proxy.providers) && proxy.providers.length
-        ? proxy.providers.map((item) => {
-          if (item.bad) return (item.name || item.id) + "（暂跳）"
-          if (item.durationMs !== undefined) return (item.name || item.id) + " " + number(item.durationMs) + " ms"
-          return item.name || item.id
-        }).join(" · ")
-        : "-"
+      renderProviderNodes(proxy)
       $("cacheStats").textContent = number(hit) + " / " + number(miss) + " / " + number(stale)
       $("blockCount").textContent = number(cooldown.blockCount)
 
@@ -510,22 +593,36 @@ const doubanPage = `<!doctype html>
   $("testProxy").onclick = async () => {
     const button = $("testProxy")
     button.disabled = true
-    setMessage("正在逐个检测数据代理节点…")
+    button.textContent = "检测中…"
+    $("proxyTestSummary").textContent = "正在检测全部候选节点…"
+    setMessage("正在检测全部候选节点…")
     try {
       const response = await fetch("/api/douban-api/proxy/test", { cache: "no-store" })
       const data = await response.json().catch(() => ({}))
       const attempts = Array.isArray(data.attempts) ? data.attempts : []
-      const result = attempts.map((item) => {
-        const label = item.providerName || item.provider || "节点"
-        return item.ok ? label + " " + number(item.durationMs) + " ms" : label + "：" + (item.reason || "不可用")
-      }).join("；")
-      if (!response.ok || !data.ok) throw new Error((data.error || "所有节点不可用") + (result ? "；" + result : ""))
-      setMessage("检测成功：" + (data.providerName || data.provider || "-") + " " + number(data.durationMs) + " ms")
+      const available = attempts.filter((item) => item.ok)
+      renderProxyAttempts(attempts, data.provider)
+      if (available.length) {
+        const fastest = available.find((item) => item.provider === data.provider) ||
+          available.reduce((best, item) => Number(item.durationMs) < Number(best.durationMs) ? item : best)
+        $("proxyTestSummary").textContent = "检测完成：" + available.length + " 个可用，" +
+          (attempts.length - available.length) + " 个失败；最快 " +
+          (fastest.providerName || fastest.provider || "节点") + " " + number(fastest.durationMs) + " ms"
+        setMessage("")
+      } else if (attempts.length) {
+        $("proxyTestSummary").textContent = "检测完成：" + attempts.length + " 个候选节点均不可用"
+        setMessage("所有候选节点均不可用，详情见测速结果。", true)
+      } else {
+        throw new Error(data.error || "接口没有返回检测结果")
+      }
       await load()
     } catch (error) {
+      $("proxyTestSummary").textContent = "检测失败"
+      $("proxyTestResults").innerHTML = '<div class="proxy-empty error">' + escapeHTML(error.message) + '</div>'
       setMessage("检测失败：" + error.message, true)
     } finally {
       button.disabled = false
+      button.textContent = "检测全部节点"
     }
   }
   updateAPIBase({})
