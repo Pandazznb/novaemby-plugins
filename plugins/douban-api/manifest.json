@@ -1,7 +1,7 @@
 {
   "id": "douban-api",
   "name": "豆瓣API",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "protocol": 1,
   "minServerVersion": "0.17.89",
   "description": "在 NovaEmby 内提供豆瓣兼容 API、持久化缓存、风控熔断、状态管理，并为电影和剧集补全元数据。",

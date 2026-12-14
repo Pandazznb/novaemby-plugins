@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.16",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.16/douban-api-0.1.16.zip",
+          "sha256": "11657b2021236156eac5c86fb34d21bfadf159d3a85518248205cbc051aa1450",
+          "size": 5726305,
+          "changelog": "新增豆瓣数据代理：支持智能自动、直连、CMLIussus 阿里云/腾讯云、Zwei 和自定义代理；节点失败自动切换并在 90 秒后重试，管理页可检测代理节点。请求日志扩展为最多 5000 条，支持分页、筛选、搜索和清空。修复插件包构建参数，使同一版本源码可复现生成相同 ZIP。",
+          "releasedAt": 1797265029
+        },
+        {
           "version": "0.1.15",
           "protocol": 1,
           "minServerVersion": "0.17.89",
