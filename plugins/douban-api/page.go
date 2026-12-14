@@ -176,7 +176,6 @@ const doubanPage = `<!doctype html>
           <div class="row"><span class="row-label">API 入口</span><span class="row-value" id="apiListen">-</span></div>
           <div class="row"><span class="row-label">豆瓣请求</span><span class="row-value" id="upstreamStats">-</span></div>
           <div class="row"><span class="row-label">缓存命中 / 未命中 / 旧缓存</span><span class="row-value" id="cacheStats">-</span></div>
-          <div class="row"><span class="row-label">元数据结果</span><span class="row-value" id="metadataResults">-</span></div>
           <div class="row"><span class="row-label">冷却次数</span><span class="row-value" id="blockCount">-</span></div>
         </div>
         <div class="actions">
@@ -260,17 +259,18 @@ const doubanPage = `<!doctype html>
       const labels = { found: "成功", unmatched: "未匹配", unrecognized: "未识别", failed: "失败" }
       if (item.outcome && labels[item.outcome]) return labels[item.outcome]
     }
+    if (Number(item.status) === 404) return "未找到"
     return String(item.status || "-")
   }
 
   function requestStatusClass(item) {
     if (item.outcome === "failed" || Number(item.status) >= 500) return "error"
-    if (item.outcome === "unmatched" || item.outcome === "unrecognized") return "warning-text"
+    if (item.outcome === "unmatched" || item.outcome === "unrecognized" || Number(item.status) === 404) return "warning-text"
     return Number(item.status) >= 400 ? "error" : ""
   }
 
   function requestErrorClass(item) {
-    return item.outcome === "unmatched" || item.outcome === "unrecognized" ? "warning-text" : "error"
+    return item.outcome === "unmatched" || item.outcome === "unrecognized" || Number(item.status) === 404 ? "warning-text" : "error"
   }
 
   function renderRecent(items) {
@@ -357,9 +357,8 @@ const doubanPage = `<!doctype html>
       $("metadataCalls").textContent = "调用 " + number(counters.metadataCalls)
       $("version").textContent = "v" + (data.pluginVersion || "-")
       $("apiListen").textContent = "Nova 主入口"
-      $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamFailed) + " 失败 / " + number(counters.upstreamRequests) + " 请求"
+      $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamNotFound) + " 未找到 / " + number(counters.upstreamFailed) + " 真实失败 / " + number(counters.upstreamRequests) + " 请求"
       $("cacheStats").textContent = number(hit) + " / " + number(miss) + " / " + number(stale)
-      $("metadataResults").textContent = "成功 " + number(counters.metadataFound) + " / 未匹配 " + number(counters.metadataUnmatched) + " / 未识别 " + number(counters.metadataUnrecognized) + " / 失败 " + number(counters.metadataFailed)
       $("blockCount").textContent = number(cooldown.blockCount)
 
       if (cooldown.active) {

@@ -111,7 +111,11 @@ func (c *upstreamClient) fetchOwner(ctx context.Context, cfg settings, state *st
 			state.addCounter(func(s *counters) { s.UpstreamOK++ })
 			return result
 		}
-		state.addCounter(func(s *counters) { s.UpstreamFailed++ })
+		if isUpstreamNotFound(err) {
+			state.addCounter(func(s *counters) { s.UpstreamNotFound++ })
+		} else {
+			state.addCounter(func(s *counters) { s.UpstreamFailed++ })
+		}
 		if retry && attempt == 0 {
 			timer := time.NewTimer(2 * time.Second)
 			select {
@@ -134,6 +138,11 @@ func (c *upstreamClient) fetchOwner(ctx context.Context, cfg settings, state *st
 		return fetchResult{err: err}
 	}
 	return fetchResult{err: newHTTPError(http.StatusBadGateway, "豆瓣上游请求失败")}
+}
+
+func isUpstreamNotFound(err error) bool {
+	var he *httpError
+	return errors.As(err, &he) && he.status == http.StatusNotFound
 }
 
 func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, accept string) (fetchResult, bool, error) {

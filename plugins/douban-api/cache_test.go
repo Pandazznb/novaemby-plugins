@@ -92,7 +92,8 @@ func TestForbiddenResponseStartsCooldown(t *testing.T) {
 		t.Fatalf("cooldown = %v %q %d", until, reason, count)
 	}
 	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 2 ||
-		snapshot.Counters.UpstreamFailed != 2 || snapshot.Counters.UpstreamOK != 0 {
+		snapshot.Counters.UpstreamFailed != 2 || snapshot.Counters.UpstreamOK != 0 ||
+		snapshot.Counters.UpstreamNotFound != 0 {
 		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
 	}
 }
@@ -113,7 +114,8 @@ func TestRateLimitStartsCooldownImmediately(t *testing.T) {
 		t.Fatal("expected cooldown")
 	}
 	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 1 ||
-		snapshot.Counters.UpstreamFailed != 1 || snapshot.Counters.UpstreamOK != 0 {
+		snapshot.Counters.UpstreamFailed != 1 || snapshot.Counters.UpstreamOK != 0 ||
+		snapshot.Counters.UpstreamNotFound != 0 {
 		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
 	}
 }
@@ -140,10 +142,33 @@ func TestForbiddenRetryCountsEachAttempt(t *testing.T) {
 		t.Fatalf("body = %q", result.body)
 	}
 	snapshot := app.state.snapshot()
-	if snapshot.Counters.UpstreamRequests != 2 || snapshot.Counters.UpstreamOK != 1 || snapshot.Counters.UpstreamFailed != 1 {
+	if snapshot.Counters.UpstreamRequests != 2 || snapshot.Counters.UpstreamOK != 1 ||
+		snapshot.Counters.UpstreamFailed != 1 || snapshot.Counters.UpstreamNotFound != 0 {
 		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
 	}
-	if snapshot.Counters.UpstreamOK+snapshot.Counters.UpstreamFailed != snapshot.Counters.UpstreamRequests {
+	if snapshot.Counters.UpstreamOK+snapshot.Counters.UpstreamNotFound+snapshot.Counters.UpstreamFailed != snapshot.Counters.UpstreamRequests {
+		t.Fatalf("upstream outcome total does not match requests: %#v", snapshot.Counters)
+	}
+}
+
+func TestNotFoundIsNotCountedAsRealFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	defer server.Close()
+	app := newTestApplication(t, server.URL)
+	app.client = server.Client()
+
+	_, err := app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/404", "application/json")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	snapshot := app.state.snapshot()
+	if snapshot.Counters.UpstreamRequests != 1 || snapshot.Counters.UpstreamNotFound != 1 ||
+		snapshot.Counters.UpstreamFailed != 0 || snapshot.Counters.UpstreamOK != 0 {
+		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
+	}
+	if snapshot.Counters.UpstreamOK+snapshot.Counters.UpstreamNotFound+snapshot.Counters.UpstreamFailed != snapshot.Counters.UpstreamRequests {
 		t.Fatalf("upstream outcome total does not match requests: %#v", snapshot.Counters)
 	}
 }

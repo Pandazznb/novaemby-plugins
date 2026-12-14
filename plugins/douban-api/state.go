@@ -13,6 +13,7 @@ type counters struct {
 	HTTPRequests         uint64 `json:"httpRequests"`
 	UpstreamRequests     uint64 `json:"upstreamRequests"`
 	UpstreamOK           uint64 `json:"upstreamOk"`
+	UpstreamNotFound     uint64 `json:"upstreamNotFound"`
 	UpstreamFailed       uint64 `json:"upstreamFailed"`
 	CacheHits            uint64 `json:"cacheHits"`
 	CacheMisses          uint64 `json:"cacheMisses"`
@@ -23,6 +24,12 @@ type counters struct {
 	MetadataUnrecognized uint64 `json:"metadataUnrecognized"`
 	MetadataFailed       uint64 `json:"metadataFailed"`
 	MetadataErrors       uint64 `json:"metadataErrors,omitempty"`
+}
+
+type legacyUpstreamCounters struct {
+	Requests uint64 `json:"requests"`
+	OK       uint64 `json:"ok"`
+	Failed   uint64 `json:"failed"`
 }
 
 type recentRequest struct {
@@ -46,14 +53,18 @@ type requestLog struct {
 }
 
 type persistedState struct {
-	BlockedUntil   int64           `json:"blockedUntil"`
-	BlockReason    string          `json:"blockReason"`
-	BlockCount     int             `json:"blockCount"`
-	BlockDuration  int64           `json:"blockDurationMs"`
-	BlockedAt      string          `json:"blockedAt,omitempty"`
-	Counters       counters        `json:"counters"`
-	RecentRequests []recentRequest `json:"recentRequests"`
+	StatsVersion   int                     `json:"statsVersion,omitempty"`
+	LegacyUpstream *legacyUpstreamCounters `json:"legacyUpstream,omitempty"`
+	BlockedUntil   int64                   `json:"blockedUntil"`
+	BlockReason    string                  `json:"blockReason"`
+	BlockCount     int                     `json:"blockCount"`
+	BlockDuration  int64                   `json:"blockDurationMs"`
+	BlockedAt      string                  `json:"blockedAt,omitempty"`
+	Counters       counters                `json:"counters"`
+	RecentRequests []recentRequest         `json:"recentRequests"`
 }
+
+const currentStatsVersion = 2
 
 type stateStore struct {
 	mu      sync.Mutex
@@ -78,6 +89,21 @@ func openState(path string) (*stateStore, error) {
 	}
 	if s.data.RecentRequests == nil {
 		s.data.RecentRequests = []recentRequest{}
+	}
+	if s.data.StatsVersion < currentStatsVersion {
+		if s.data.Counters.UpstreamRequests > 0 || s.data.Counters.UpstreamOK > 0 || s.data.Counters.UpstreamFailed > 0 {
+			s.data.LegacyUpstream = &legacyUpstreamCounters{
+				Requests: s.data.Counters.UpstreamRequests,
+				OK:       s.data.Counters.UpstreamOK,
+				Failed:   s.data.Counters.UpstreamFailed,
+			}
+		}
+		s.data.Counters.UpstreamRequests = 0
+		s.data.Counters.UpstreamOK = 0
+		s.data.Counters.UpstreamNotFound = 0
+		s.data.Counters.UpstreamFailed = 0
+		s.data.StatsVersion = currentStatsVersion
+		s.markDirtyLocked()
 	}
 	return s, nil
 }

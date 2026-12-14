@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.12",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.12/douban-api-0.1.12.zip",
+          "sha256": "efdd4bdb6fe2e55275d544a30364e5dc6ba2d4629ce2fbd0856d383185ac4ef5",
+          "size": 5646347,
+          "changelog": "管理页移除重复的“元数据结果”汇总，保留最近请求逐条状态。豆瓣上游请求新增“未找到”口径：HTTP 404 不再计入真实失败，仅 403、429、5xx、网络错误和超时等计入真实失败。旧版混合统计自动归档，新统计从 0 开始。",
+          "releasedAt": 1797206876
+        },
+        {
           "version": "0.1.11",
           "protocol": 1,
           "minServerVersion": "0.17.89",
