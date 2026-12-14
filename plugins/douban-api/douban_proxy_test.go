@@ -102,16 +102,14 @@ func TestResolveProviderURL(t *testing.T) {
 	}
 }
 
-func TestProviderPlanSkipsNegativeCacheWithoutReordering(t *testing.T) {
+func TestProviderPlanSkipsNegativeCache(t *testing.T) {
 	state := &doubanProxyState{}
 	now := time.Now()
 	state.recordFailure(providerCmliussssTencent, "HTTP 429")
-	state.recordSuccess(providerDirect, 10*time.Millisecond)
-	state.recordSuccess(providerCmliussssAli, 200*time.Millisecond)
 	plan := state.plan(settings{doubanProxyMode: providerAuto}, now)
 	want := []doubanProvider{providerCmliussssAli, providerCorsZwei, providerDirect}
 	if fmt.Sprint(plan) != fmt.Sprint(want) {
-		t.Fatalf("plan should keep fixed order and skip bad provider: %v, want %v", plan, want)
+		t.Fatalf("plan should skip bad provider: %v, want %v", plan, want)
 	}
 	plan = state.plan(settings{doubanProxyMode: providerAuto}, now.Add(providerNegativeCacheTime+time.Second))
 	want = []doubanProvider{
@@ -121,7 +119,73 @@ func TestProviderPlanSkipsNegativeCacheWithoutReordering(t *testing.T) {
 		providerDirect,
 	}
 	if fmt.Sprint(plan) != fmt.Sprint(want) {
-		t.Fatalf("negative cached provider should restore in order after 90 seconds: %v", plan)
+		t.Fatalf("negative cached provider should restore after 90 seconds: %v", plan)
+	}
+}
+
+func TestProviderPlanOrdersByRecentLatency(t *testing.T) {
+	state := &doubanProxyState{}
+	now := time.Now()
+	// 腾讯云明显更快，阿里云更慢；直连虽最快但必须固定兜底在队尾。
+	state.recordSuccess(providerCmliussssTencent, 600*time.Millisecond)
+	state.recordSuccess(providerCmliussssAli, 1800*time.Millisecond)
+	state.recordSuccess(providerDirect, 50*time.Millisecond)
+	plan := state.plan(settings{doubanProxyMode: providerAuto}, now)
+	want := []doubanProvider{
+		providerCmliussssTencent,
+		providerCmliussssAli,
+		providerCorsZwei,
+		providerDirect,
+	}
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("plan should order fast proxy first and keep direct last: %v, want %v", plan, want)
+	}
+}
+
+func TestProviderPlanKeepsCustomHeadAndDirectTail(t *testing.T) {
+	state := &doubanProxyState{}
+	now := time.Now()
+	state.recordSuccess(providerCmliussssTencent, 300*time.Millisecond)
+	state.recordSuccess(providerCmliussssAli, 900*time.Millisecond)
+	state.recordSuccess(providerDirect, 20*time.Millisecond)
+	cfg := settings{
+		doubanProxyMode:   providerAuto,
+		doubanCustomProxy: "https://proxy.example/?url=",
+	}
+	plan := state.plan(cfg, now)
+	want := []doubanProvider{
+		providerCustom,
+		providerCmliussssTencent,
+		providerCmliussssAli,
+		providerCorsZwei,
+		providerDirect,
+	}
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("custom must stay first, direct last, proxies by latency: %v, want %v", plan, want)
+	}
+}
+
+func TestProviderPlanIgnoresStaleLatency(t *testing.T) {
+	state := &doubanProxyState{}
+	now := time.Now()
+	// 模拟很久以前的成功样本：应视为没有数据，不参与排序。
+	state.mu.Lock()
+	state.stats = map[doubanProvider]*doubanProviderStats{
+		providerCmliussssTencent: {
+			lastSuccess: now.Add(-time.Hour),
+			duration:    time.Millisecond,
+		},
+	}
+	state.mu.Unlock()
+	plan := state.plan(settings{doubanProxyMode: providerAuto}, now)
+	want := []doubanProvider{
+		providerCmliussssAli,
+		providerCmliussssTencent,
+		providerCorsZwei,
+		providerDirect,
+	}
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("stale latency should not reorder providers: %v, want %v", plan, want)
 	}
 }
 
@@ -177,6 +241,42 @@ func TestFetchFallsThroughToFallbackProvider(t *testing.T) {
 	}
 	if fmt.Sprint(hosts) != fmt.Sprint(wantHosts) {
 		t.Fatalf("provider order = %v, want %v", hosts, wantHosts)
+	}
+}
+
+func TestFetchQuickFailsStuckCDNAndFallsThrough(t *testing.T) {
+	old := providerFallbackTimeout
+	providerFallbackTimeout = 200 * time.Millisecond
+	defer func() { providerFallbackTimeout = old }()
+
+	app := newTestApplication(t, "https://m.douban.com")
+	app.settings = settings{
+		upstreamBase: "https://m.douban.com", doubanProxyMode: providerAuto,
+		requestTimeout: 5 * time.Second,
+	}
+	app.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		// 让两个 CMLiussss CDN 节点卡住直到上下文快速失败超时，其余节点立即成功。
+		if strings.Contains(req.URL.Hostname(), ".cmliussss.") {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+			Request:    req,
+		}, nil
+	})}
+	started := time.Now()
+	result, err := app.upstream.fetch(context.Background(), "https://m.douban.com/rexxar/api/v2/movie/1", "application/json")
+	elapsed := time.Since(started)
+	if err != nil || string(result.body) != `{"ok":true}` {
+		t.Fatalf("result = %q err = %v", result.body, err)
+	}
+	// 两个 CDN 各卡 200ms 即快速失败，总耗时远小于全局 5s 超时。
+	if elapsed > 2*time.Second {
+		t.Fatalf("quick fail took too long: %v", elapsed)
 	}
 }
 

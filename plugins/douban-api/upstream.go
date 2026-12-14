@@ -116,8 +116,11 @@ func (c *upstreamClient) fetchOwner(ctx context.Context, cfg settings, state *st
 	}
 	needsJSON := strings.Contains(strings.ToLower(accept), "application/json")
 	var lastErr error
-	for _, provider := range providers {
-		result, err := c.fetchProvider(ctx, cfg, state, provider, target, accept, needsJSON)
+	for index, provider := range providers {
+		hasFallback := index < len(providers)-1
+		providerCtx, cancel := c.providerContext(ctx, cfg, provider, hasFallback)
+		result, err := c.fetchProvider(providerCtx, cfg, state, provider, target, accept, needsJSON)
+		cancel()
 		if err == nil {
 			c.recordProviderSuccess(provider, result.duration)
 			return result.fetchResult
@@ -222,6 +225,24 @@ func (c *upstreamClient) providerPlan(cfg settings) []doubanProvider {
 		return []doubanProvider{providerDirect}
 	}
 	return c.providers.plan(cfg, time.Now())
+}
+
+// providerContext 给“后面还有后备节点”的 CDN 节点加一个较短的快速失败上限：
+// 某个 CDN 卡住时不再干等到全局请求超时，而是切到下一个节点。最后一个节点
+// （或用户显式单选、没有后备时）仍使用完整的请求超时，避免误杀本来能成功的慢请求。
+func (c *upstreamClient) providerContext(ctx context.Context, cfg settings, provider doubanProvider, hasFallback bool) (context.Context, context.CancelFunc) {
+	if !hasFallback || !isCDNProvider(provider) {
+		return context.WithCancel(ctx)
+	}
+	limit := cfg.requestTimeout
+	if limit > providerFallbackTimeout {
+		limit = providerFallbackTimeout
+	}
+	return context.WithTimeout(ctx, limit)
+}
+
+func isCDNProvider(provider doubanProvider) bool {
+	return provider == providerCmliussssAli || provider == providerCmliussssTencent
 }
 
 func (c *upstreamClient) recordProviderSuccess(provider doubanProvider, duration time.Duration) {

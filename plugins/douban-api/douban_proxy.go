@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,15 @@ const (
 	providerCustom            doubanProvider = "custom"
 	providerNegativeCacheTime                = 90 * time.Second
 	proxyProbeTimeout                        = 4500 * time.Millisecond
+	// providerDurationFreshness 限制“按耗时排序”只使用近期的成功样本，
+	// 避免某次偶然的快速成功长期占据队首。
+	providerDurationFreshness = 10 * time.Minute
 )
+
+// providerFallbackTimeout 是自动模式下有后备节点可用时，单个 CDN 节点的
+// 快速失败上限：卡住就切下一个节点，而不是等满全局请求超时。
+// 声明为变量以便测试覆盖，生产环境保持 6 秒。
+var providerFallbackTimeout = 6 * time.Second
 
 type doubanProviderAttempt struct {
 	Provider     doubanProvider `json:"provider"`
@@ -242,7 +251,69 @@ func (s *doubanProxyState) sortProviders(providers []doubanProvider, now time.Ti
 	if len(available) == 0 {
 		return append(available, providers...)
 	}
+	s.orderByLatency(available, now)
 	return available
+}
+
+// orderByLatency 将“近期有成功耗时记录”的代理节点按耗时升序前移，未测速的节点
+// 保持原有相对顺序排在后面。自定义代理（用户显式配置）始终固定在队首；直连固定
+// 压在队尾，作为最后兜底——它虽快，但更容易触发豆瓣限流，不应因一次快速成功被提前。
+func (s *doubanProxyState) orderByLatency(providers []doubanProvider, now time.Time) {
+	if s == nil || len(providers) < 2 {
+		return
+	}
+	durations := make(map[doubanProvider]time.Duration, len(providers))
+	for _, provider := range providers {
+		if duration, ok := s.freshDuration(provider, now); ok {
+			durations[provider] = duration
+		}
+	}
+	// 分离出可排序的代理节点，保持自定义代理在首、直连固定在尾。
+	sortable := make([]doubanProvider, 0, len(providers))
+	pinnedHead := make([]doubanProvider, 0, 1)
+	hasDirect := false
+	for _, provider := range providers {
+		switch provider {
+		case providerCustom:
+			pinnedHead = append(pinnedHead, provider)
+		case providerDirect:
+			hasDirect = true
+		default:
+			sortable = append(sortable, provider)
+		}
+	}
+	sort.SliceStable(sortable, func(i, j int) bool {
+		left, leftOK := durations[sortable[i]]
+		right, rightOK := durations[sortable[j]]
+		if leftOK && rightOK {
+			return left < right
+		}
+		// 有近期成功样本的节点优先于尚无数据的节点。
+		return leftOK && !rightOK
+	})
+	reordered := make([]doubanProvider, 0, len(providers)+len(pinnedHead))
+	reordered = append(reordered, pinnedHead...)
+	reordered = append(reordered, sortable...)
+	if hasDirect {
+		reordered = append(reordered, providerDirect)
+	}
+	copy(providers, reordered)
+}
+
+func (s *doubanProxyState) freshDuration(provider doubanProvider, now time.Time) (time.Duration, bool) {
+	if s == nil {
+		return 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stats := s.stats[provider]
+	if stats == nil || stats.duration <= 0 || stats.lastSuccess.IsZero() {
+		return 0, false
+	}
+	if now.Sub(stats.lastSuccess) > providerDurationFreshness {
+		return 0, false
+	}
+	return stats.duration, true
 }
 
 func (s *doubanProxyState) snapshot(cfg settings) map[string]any {

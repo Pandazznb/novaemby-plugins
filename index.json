@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.21",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.21/douban-api-0.1.21.zip",
+          "sha256": "fa9d43bd5e04ff0997deeccf5a91191628888593160ffde0c57576e176290473",
+          "size": 5737529,
+          "changelog": "优化豆瓣数据代理：智能自动改为按近期实测成功耗时给代理节点排序（自定义代理仍固定最优先，直连固定作为最后兜底，避免更容易被豆瓣限流）；有后备节点时单个 CMLiussss CDN 节点卡住会在 6 秒内快速失败切换到下一个，不再等满全局 15 秒超时。CMLiussss 腾讯云节点在部分线路回源较慢或返回 400/522 时，不再拖慢整体刮削。",
+          "releasedAt": 1797281694
+        },
+        {
           "version": "0.1.20",
           "protocol": 1,
           "minServerVersion": "0.17.89",
