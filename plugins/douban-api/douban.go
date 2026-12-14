@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -44,6 +45,20 @@ func buildSearchURL(base string, query url.Values) (string, error) {
 	params.Set("type", strings.Join(types, ","))
 	params.Set("count", fmt.Sprint(count))
 	params.Set("start", fmt.Sprint(start))
+	u.RawQuery = params.Encode()
+	return u.String(), nil
+}
+
+func buildDoubanProbeURL(base string) (string, error) {
+	u, err := url.Parse(strings.TrimRight(base, "/") + "/rexxar/api/v2/subject/recent_hot/movie")
+	if err != nil {
+		return "", newHTTPError(http.StatusInternalServerError, "豆瓣上游地址无效")
+	}
+	params := u.Query()
+	params.Set("start", "0")
+	params.Set("limit", "1")
+	params.Set("category", "热门")
+	params.Set("type", "全部")
 	u.RawQuery = params.Encode()
 	return u.String(), nil
 }

@@ -19,6 +19,7 @@ const (
 	providerCorsZwei          doubanProvider = "cors-proxy-zwei"
 	providerCustom            doubanProvider = "custom"
 	providerNegativeCacheTime                = 90 * time.Second
+	proxyProbeTimeout                        = 4500 * time.Millisecond
 )
 
 type doubanProviderAttempt struct {
@@ -44,9 +45,9 @@ type doubanProxyState struct {
 
 var providerLabels = map[doubanProvider]string{
 	providerAuto:             "智能自动",
-	providerDirect:           "直连",
-	providerCmliussssAli:     "豆瓣 CDN（阿里云）",
-	providerCmliussssTencent: "豆瓣 CDN（腾讯云）",
+	providerDirect:           "直连（服务器直接请求豆瓣）",
+	providerCmliussssAli:     "豆瓣 CDN By CMLiussss（阿里云）",
+	providerCmliussssTencent: "豆瓣 CDN By CMLiussss（腾讯云）",
 	providerCorsZwei:         "Cors Proxy By Zwei",
 	providerCustom:           "自定义代理",
 }
@@ -54,6 +55,10 @@ var providerLabels = map[doubanProvider]string{
 func parseDoubanProxyMode(value string) (doubanProvider, error) {
 	mode := doubanProvider(strings.ToLower(strings.TrimSpace(value)))
 	if mode == "" {
+		return providerAuto, nil
+	}
+	// DecoTV 将“服务器代理”作为智能自动的别名。
+	if mode == "server" {
 		return providerAuto, nil
 	}
 	switch mode {
@@ -139,11 +144,7 @@ func appendDoubanProxyURL(prefix, target string) (string, error) {
 	if trimmed == "https://cors-anywhere.com/" {
 		return trimmed + target, nil
 	}
-	separator := "?"
-	if strings.Contains(trimmed, "?") {
-		separator = "&"
-	}
-	return trimmed + separator + "url=" + url.QueryEscape(target), nil
+	return trimmed + url.QueryEscape(target), nil
 }
 
 func defaultAutoProviders(custom string) []doubanProvider {
@@ -225,6 +226,28 @@ func (s *doubanProxyState) plan(cfg settings, now time.Time) []doubanProvider {
 		}
 	}
 	return append([]doubanProvider{selected}, s.sortProviders(providers, now)...)
+}
+
+func (s *doubanProxyState) detectionPlan(cfg settings) []doubanProvider {
+	providers := defaultAutoProviders(cfg.doubanCustomProxy)
+	mode := cfg.doubanProxyMode
+	if mode == "" {
+		mode = providerAuto
+	}
+	if mode == providerAuto {
+		return providers
+	}
+	if mode == providerDirect || mode == providerCustom {
+		return []doubanProvider{mode}
+	}
+	selected := mode
+	for i, provider := range providers {
+		if provider == selected {
+			providers = append(providers[:i], providers[i+1:]...)
+			break
+		}
+	}
+	return append([]doubanProvider{selected}, providers...)
 }
 
 func (s *doubanProxyState) sortProviders(providers []doubanProvider, now time.Time) []doubanProvider {

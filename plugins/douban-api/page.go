@@ -233,8 +233,8 @@ const doubanPage = `<!doctype html>
         <option value="404">HTTP 404</option>
       </select>
       <select id="logLimit" aria-label="每页条数">
-        <option value="50">每页 50 条</option>
-        <option value="100" selected>每页 100 条</option>
+        <option value="50" selected>每页 50 条</option>
+        <option value="100">每页 100 条</option>
         <option value="200">每页 200 条</option>
       </select>
       <button id="clearLogs" type="button" class="danger">清空日志</button>
@@ -341,7 +341,7 @@ const doubanPage = `<!doctype html>
   }
 
   function logPageSize() {
-    return Number($("logLimit").value || 100)
+    return Number($("logLimit").value || 50)
   }
 
   async function loadLogs(resetOffset = false) {

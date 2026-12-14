@@ -272,34 +272,33 @@ func (a *application) proxySnapshot(cfg settings) map[string]any {
 	return upstream.providers.snapshot(cfg)
 }
 
-func (a *application) handleProxyTest(_ *sdk.Request) *sdk.Response {
+func (a *application) handleProxyTest(r *sdk.Request) *sdk.Response {
 	cfg, _, _, state, upstream := a.runtime()
 	if upstream == nil {
 		return responseForError(newHTTPError(http.StatusServiceUnavailable, "豆瓣数据代理尚未初始化"))
 	}
-	if until, reason, _ := state.cooldown(); !until.IsZero() {
-		return responseForError(&httpError{
-			status:     http.StatusTooManyRequests,
-			message:    "豆瓣上游正在冷却：" + reason,
-			retryAfter: time.Until(until),
-		})
+	if cfg.doubanProxyMode == providerAuto && !isDoubanSource(cfg.upstreamBase) {
+		cfg.doubanProxyMode = providerDirect
 	}
-	query := url.Values{}
-	query.Set("q", "肖申克的救赎")
-	query.Set("type", "movie")
-	query.Set("count", "1")
-	target, err := buildSearchURL(cfg.upstreamBase, query)
+	target, err := buildDoubanProbeURL(cfg.upstreamBase)
 	if err != nil {
 		return responseForError(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.requestTimeout)
-	defer cancel()
+	ctx := context.Background()
+	if r != nil && r.Context != nil {
+		ctx = r.Context
+	}
+	attemptCfg := cfg
+	attemptCfg.requestTimeout = min(cfg.requestTimeout, proxyProbeTimeout)
 	attempts := make([]doubanProviderAttempt, 0, 5)
-	providers := upstream.providerPlan(cfg)
+	providers := []doubanProvider{providerDirect}
+	if upstream.providers != nil {
+		providers = upstream.providers.detectionPlan(cfg)
+	}
 	var lastErr error
 	var lastStatus int
 	for _, provider := range providers {
-		proxyTarget, err := resolveDoubanProviderURL(target, provider, cfg.doubanCustomProxy)
+		proxyTarget, err := resolveDoubanProviderURL(target, provider, attemptCfg.doubanCustomProxy)
 		if err != nil {
 			lastErr = err
 			attempts = append(attempts, doubanProviderAttempt{
@@ -310,7 +309,7 @@ func (a *application) handleProxyTest(_ *sdk.Request) *sdk.Response {
 		}
 		started := time.Now()
 		state.addCounter(func(s *counters) { s.UpstreamRequests++ })
-		result, _, err := upstream.fetchOnce(ctx, cfg, proxyTarget, "application/json", true)
+		result, _, err := upstream.fetchOnce(ctx, attemptCfg, proxyTarget, "application/json, text/plain, text/html, */*", true)
 		duration := time.Since(started)
 		attempt := doubanProviderAttempt{
 			Provider: provider, ProviderName: providerLabel(provider),
@@ -320,16 +319,18 @@ func (a *application) handleProxyTest(_ *sdk.Request) *sdk.Response {
 			state.addCounter(func(s *counters) { s.UpstreamFailed++ })
 			upstream.recordProviderFailure(provider, providerFailureReason(err))
 			attempt.Reason = providerFailureReason(err)
-			attempts = append(attempts, attempt)
 			lastErr = err
 			var he *httpError
 			if errors.As(err, &he) {
+				attempt.Status = he.status
 				lastStatus = he.status
 			}
+			attempts = append(attempts, attempt)
 			continue
 		}
 		state.addCounter(func(s *counters) { s.UpstreamOK++ })
 		upstream.recordProviderSuccess(provider, duration)
+		attempt.Status = http.StatusOK
 		attempts = append(attempts, attempt)
 		return sdk.JSON(http.StatusOK, map[string]any{
 			"ok":           true,

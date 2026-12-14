@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,6 +38,19 @@ func TestDefaultAutoProviderOrder(t *testing.T) {
 	}
 }
 
+func TestDetectionPlanIgnoresNegativeCacheAndIncludesCustom(t *testing.T) {
+	state := &doubanProxyState{}
+	state.recordFailure(providerCmliussssAli, "HTTP 429")
+	cfg := settings{
+		doubanProxyMode:   providerAuto,
+		doubanCustomProxy: "https://proxy.example/fetch?url=",
+	}
+	plan := state.detectionPlan(cfg)
+	if len(plan) != 5 || plan[0] != providerCustom || plan[1] != providerCmliussssAli {
+		t.Fatalf("detection plan = %v", plan)
+	}
+}
+
 func TestResolveProviderURL(t *testing.T) {
 	target := "https://m.douban.com/rexxar/api/v2/movie/1?q=%E6%B5%8B%E8%AF%95"
 	ali, err := resolveDoubanProviderURL(target, providerCmliussssAli, "")
@@ -60,9 +74,13 @@ func TestResolveProviderURL(t *testing.T) {
 	if err != nil || custom != "https://proxy.example/?url="+url.QueryEscape(target)+"&safe=1" {
 		t.Fatalf("custom URL = %q, err = %v", custom, err)
 	}
-	prefixed, err := resolveDoubanProviderURL(target, providerCustom, "https://proxy.example/fetch/?token=1")
-	if err != nil || prefixed != "https://proxy.example/fetch/?token=1&url="+url.QueryEscape(target) {
+	prefixed, err := resolveDoubanProviderURL(target, providerCustom, "https://proxy.example/fetch?url=")
+	if err != nil || prefixed != "https://proxy.example/fetch?url="+url.QueryEscape(target) {
 		t.Fatalf("prefixed URL = %q, err = %v", prefixed, err)
+	}
+	zwei, err := resolveDoubanProviderURL(target, providerCorsZwei, "")
+	if err != nil || zwei != "https://ciao-cors.is-an.org/"+url.QueryEscape(target) {
+		t.Fatalf("zwei URL = %q, err = %v", zwei, err)
 	}
 }
 
@@ -210,7 +228,18 @@ func TestAllProvidersForbiddenStartsCooldown(t *testing.T) {
 }
 
 func TestProxyTestAPIUsesProviderAndIsAdminOnly(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/rexxar/api/v2/subject/recent_hot/movie" {
+			t.Errorf("probe path = %q", req.URL.Path)
+		}
+		if req.URL.Query().Get("category") != "热门" || req.URL.Query().Get("type") != "全部" {
+			t.Errorf("probe query = %q", req.URL.RawQuery)
+		}
+		if req.Header.Get("Origin") != "https://movie.douban.com" ||
+			req.Header.Get("Referer") != "https://movie.douban.com/" ||
+			!strings.Contains(req.Header.Get("User-Agent"), "Chrome/121") {
+			t.Errorf("probe headers = %#v", req.Header)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"subjects":[]}`))
 	}))
@@ -218,7 +247,8 @@ func TestProxyTestAPIUsesProviderAndIsAdminOnly(t *testing.T) {
 	app := newTestApplication(t, server.URL)
 	app.client = server.Client()
 	app.settings.doubanProxyMode = providerDirect
-	resp := app.handleProxyTest(&sdk.Request{})
+	app.state.block("测试冷却", time.Minute)
+	resp := app.handleProxyTest(&sdk.Request{Context: context.Background()})
 	if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), `"ok":true`) {
 		t.Fatalf("proxy test response = %d %s", resp.Status, resp.Body)
 	}
@@ -240,4 +270,59 @@ func TestProxyTestAPIUsesProviderAndIsAdminOnly(t *testing.T) {
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("public proxy test status = %d", recorder.Code)
 	}
+}
+
+func TestProxyTestContinuesAfterProviderTimeout(t *testing.T) {
+	app := newTestApplication(t, "https://m.douban.com")
+	app.settings.requestTimeout = 40 * time.Millisecond
+	var directPath string
+	var directHeaders http.Header
+	app.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Hostname() == "m.douban.cmliussss.com" {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+		directPath = req.URL.Path
+		directHeaders = req.Header.Clone()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
+			Request:    req,
+		}, nil
+	})}
+
+	resp := app.handleProxyTest(&sdk.Request{Context: context.Background()})
+	if resp.Status != http.StatusOK {
+		t.Fatalf("proxy test response = %d %s", resp.Status, resp.Body)
+	}
+	var payload struct {
+		OK       bool                    `json:"ok"`
+		Provider doubanProvider          `json:"provider"`
+		Attempts []doubanProviderAttempt `json:"attempts"`
+	}
+	if err := json.Unmarshal(resp.Body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.OK || payload.Provider != providerDirect || len(payload.Attempts) != 2 {
+		t.Fatalf("payload = %#v", payload)
+	}
+	if payload.Attempts[0].Provider != providerCmliussssAli || payload.Attempts[0].OK ||
+		payload.Attempts[1].Provider != providerDirect || !payload.Attempts[1].OK {
+		t.Fatalf("attempts = %#v", payload.Attempts)
+	}
+	if directPath != "/rexxar/api/v2/subject/recent_hot/movie" {
+		t.Fatalf("direct probe path = %q", directPath)
+	}
+	if directHeaders.Get("Origin") != "https://movie.douban.com" ||
+		directHeaders.Get("Accept") != "application/json, text/plain, text/html, */*" {
+		t.Fatalf("direct probe headers = %#v", directHeaders)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

@@ -299,8 +299,9 @@ func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, ac
 	}
 	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-	req.Header.Set("Referer", "https://m.douban.com/")
-	req.Header.Set("User-Agent", "api-client/1 com.douban.frodo/7.22.0")
+	req.Header.Set("Referer", "https://movie.douban.com/")
+	req.Header.Set("Origin", "https://movie.douban.com")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36")
 
 	_, client, _, _, _ := c.app.runtime()
 	resp, err := client.Do(req)

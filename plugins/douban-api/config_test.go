@@ -46,6 +46,19 @@ func TestSettingsValidateDoubanDataProxy(t *testing.T) {
 	}
 }
 
+func TestSettingsMapServerProxyToAuto(t *testing.T) {
+	cfg, err := settingsFromConfig(sdk.Config{
+		"upstreamBase":    "https://m.douban.com",
+		"doubanProxyMode": "server",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.doubanProxyMode != providerAuto {
+		t.Fatalf("doubanProxyMode = %q, want auto", cfg.doubanProxyMode)
+	}
+}
+
 func TestSettingsCanFollowNovaProxy(t *testing.T) {
 	cfg, err := settingsFromConfig(sdk.Config{
 		"upstreamBase": "https://m.douban.com",

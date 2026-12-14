@@ -14,7 +14,7 @@ import (
 const (
 	recentRequestLimit = 50
 	requestLogCapacity = 5000
-	defaultLogPageSize = 100
+	defaultLogPageSize = 50
 	maxLogPageSize     = 200
 )
 

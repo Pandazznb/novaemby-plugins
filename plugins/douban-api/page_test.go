@@ -27,11 +27,13 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"请求日志",
 		"搜索操作、详情或路径",
 		"每页 200 条",
+		`<option value="50" selected>每页 50 条</option>`,
 		"清空日志",
 		"/api/douban-api/logs?",
 		"logPrev",
 		"logNext",
 		"function loadLogs(resetOffset = false)",
+		`Number($("logLimit").value || 50)`,
 	} {
 		if !strings.Contains(doubanPage, want) {
 			t.Fatalf("doubanPage does not contain %q", want)
@@ -68,7 +70,11 @@ func TestManifestVersionMatchesRuntime(t *testing.T) {
 	var manifest struct {
 		Version string `json:"version"`
 		Config  []struct {
-			Key string `json:"key"`
+			Key     string `json:"key"`
+			Type    string `json:"type"`
+			Options []struct {
+				Value string `json:"value"`
+			} `json:"options"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(content, &manifest); err != nil {
@@ -77,9 +83,32 @@ func TestManifestVersionMatchesRuntime(t *testing.T) {
 	if manifest.Version != pluginVersion {
 		t.Fatalf("manifest version = %q, runtime version = %q", manifest.Version, pluginVersion)
 	}
+	var proxyFieldFound bool
 	for _, field := range manifest.Config {
 		if field.Key == "apiPort" || field.Key == "apiBaseURL" {
 			t.Fatalf("legacy config field %q should not be exposed", field.Key)
 		}
+		if field.Key != "doubanProxyMode" {
+			continue
+		}
+		proxyFieldFound = true
+		if field.Type != "select" {
+			t.Fatalf("doubanProxyMode type = %q, want select", field.Type)
+		}
+		values := make(map[string]bool, len(field.Options))
+		for _, option := range field.Options {
+			values[option.Value] = true
+		}
+		for _, want := range []string{
+			"auto", "direct", "server", "cors-proxy-zwei",
+			"cmliussss-cdn-tencent", "cmliussss-cdn-ali", "custom",
+		} {
+			if !values[want] {
+				t.Fatalf("doubanProxyMode is missing option %q", want)
+			}
+		}
+	}
+	if !proxyFieldFound {
+		t.Fatal("manifest is missing doubanProxyMode")
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"testing"
@@ -67,6 +68,30 @@ func TestLogsAPIValidatesAndPaginates(t *testing.T) {
 	resp = app.handleLogs(&sdk.Request{Query: url.Values{"limit": {"999"}}})
 	if resp.Status != 400 {
 		t.Fatalf("invalid limit status = %d", resp.Status)
+	}
+}
+
+func TestLogsAPIDefaultsToFiftyItems(t *testing.T) {
+	dir := t.TempDir()
+	state, err := openStateWithLogs(filepath.Join(dir, "state.json"), filepath.Join(dir, "request-logs.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.close()
+	for index := 0; index < defaultLogPageSize+5; index++ {
+		state.recordRequest("GET", "/test", http.StatusOK, 0, "", "", requestLog{Action: "测试"}, true)
+	}
+	app := &application{state: state}
+	resp := app.handleLogs(&sdk.Request{})
+	if resp.Status != http.StatusOK {
+		t.Fatalf("logs status = %d, body = %s", resp.Status, resp.Body)
+	}
+	var page requestLogPage
+	if err := json.Unmarshal(resp.Body, &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != defaultLogPageSize+5 || page.Limit != defaultLogPageSize || len(page.Items) != defaultLogPageSize {
+		t.Fatalf("default page = %#v", page)
 	}
 }
 

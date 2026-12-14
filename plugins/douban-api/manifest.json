@@ -1,7 +1,7 @@
 {
   "id": "douban-api",
   "name": "豆瓣API",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "protocol": 1,
   "minServerVersion": "0.17.89",
   "description": "在 NovaEmby 内提供豆瓣兼容 API、持久化缓存、风控熔断、状态管理，并为电影和剧集补全元数据。",
@@ -146,18 +146,25 @@
     },
     {
       "key": "doubanProxyMode",
-      "type": "string",
+      "type": "select",
       "label": "豆瓣数据代理",
-      "description": "智能自动会按节点速度切换：CMLIussus 阿里云、直连、CMLIussus 腾讯云、Zwei；填写自定义代理时会优先尝试。可选项：auto、direct、cmliussss-cdn-ali、cmliussss-cdn-tencent、cors-proxy-zwei、custom。",
+      "description": "选择获取豆瓣数据的方式。智能自动会按节点速度和可用状态切换；服务器代理与智能自动等价；填写自定义代理时会优先尝试。",
       "default": "auto",
-      "required": true,
-      "maxLength": 40
+      "options": [
+        {"value": "auto", "label": "智能自动（推荐）"},
+        {"value": "direct", "label": "直连（服务器直接请求豆瓣）"},
+        {"value": "server", "label": "服务器代理"},
+        {"value": "cors-proxy-zwei", "label": "Cors Proxy By Zwei"},
+        {"value": "cmliussss-cdn-tencent", "label": "豆瓣 CDN By CMLiussss（腾讯云）"},
+        {"value": "cmliussss-cdn-ali", "label": "豆瓣 CDN By CMLiussss（阿里云）"},
+        {"value": "custom", "label": "自定义代理"}
+      ]
     },
     {
       "key": "doubanCustomProxy",
       "type": "string",
       "label": "自定义豆瓣数据代理",
-      "description": "可填写 {url} 占位符；没有占位符时，按“代理前缀 + URL 编码后的豆瓣地址”拼接。仅在数据代理选择 custom，或智能自动时作为优先节点使用。",
+      "description": "可填写 {url} 占位符；没有占位符时严格按“代理前缀 + URL 编码后的豆瓣地址”拼接，例如 https://proxy.example/fetch?url=。仅在数据代理选择 custom，或智能自动且填写了地址时作为优先节点使用。",
       "default": "",
       "maxLength": 1000
     },

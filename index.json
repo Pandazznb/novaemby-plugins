@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.17",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.17/douban-api-0.1.17.zip",
+          "sha256": "8f69311a8ac968f6d2bd857a5abdddd27af3f9b9688557ee06f24bcd0d88b7c8",
+          "size": 5727957,
+          "changelog": "修复豆瓣数据代理检测：改用 DecoTV 热门电影探针，每个节点独立 4.5 秒超时并绕过全局冷却；修正 Zwei 和自定义代理地址拼接。代理改为可选下拉并新增自定义代理。请求日志默认每页 50 条。",
+          "releasedAt": 1797269718
+        },
+        {
           "version": "0.1.16",
           "protocol": 1,
           "minServerVersion": "0.17.89",
