@@ -296,6 +296,9 @@ const doubanPage = `<!doctype html>
   let apiBase = ""
   let loading = false
   let logLoading = false
+  let logReloadQueued = false
+  let logReloadResetQueued = false
+  let logSignature = ""
   let logOffset = 0
   let logTotal = 0
   let logRequestVersion = 0
@@ -382,8 +385,14 @@ const doubanPage = `<!doctype html>
     return Number($("logLimit").value || 50)
   }
 
-  async function loadLogs(resetOffset = false) {
-    if (logLoading) return
+  async function loadLogs(resetOffset = false, queueIfBusy = false) {
+    if (logLoading) {
+      if (queueIfBusy) {
+        logReloadQueued = true
+        logReloadResetQueued = logReloadResetQueued || resetOffset
+      }
+      return
+    }
     if (resetOffset) logOffset = 0
     logLoading = true
     const version = ++logRequestVersion
@@ -408,10 +417,21 @@ const doubanPage = `<!doctype html>
       const items = Array.isArray(data.items) ? data.items : []
       logTotal = Number(data.total || 0)
       const limit = Number(data.limit || currentPageSize)
+      if (logTotal === 0) logOffset = 0
       if (logOffset >= logTotal && logTotal > 0) {
         logOffset = Math.max(0, Math.floor((logTotal - 1) / limit) * limit)
-        return loadLogs(false)
+        logReloadQueued = true
+        return
       }
+      const signature = JSON.stringify({
+        offset: logOffset,
+        total: logTotal,
+        limit,
+        capacity: Number(data.capacity || 0),
+        items
+      })
+      if (signature === logSignature) return
+      logSignature = signature
       renderRecent(items, logTotal)
       const shownStart = logTotal ? logOffset + 1 : 0
       const shownEnd = Math.min(logOffset + items.length, logTotal)
@@ -422,10 +442,19 @@ const doubanPage = `<!doctype html>
       $("logNext").disabled = logOffset + items.length >= logTotal
     } catch (error) {
       if (version === logRequestVersion) {
+        logSignature = ""
         $("recentWrap").innerHTML = '<div class="empty error">读取日志失败：' + escapeHTML(error.message) + '</div>'
       }
     } finally {
-      if (version === logRequestVersion) logLoading = false
+      if (version === logRequestVersion) {
+        logLoading = false
+        if (logReloadQueued) {
+          const reset = logReloadResetQueued
+          logReloadQueued = false
+          logReloadResetQueued = false
+          loadLogs(reset, true)
+        }
+      }
     }
   }
 
@@ -514,7 +543,7 @@ const doubanPage = `<!doctype html>
     return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]))
   }
 
-  async function load() {
+  async function load(queueLogRefresh = false) {
     if (loading) return
     loading = true
     $("refresh").disabled = true
@@ -524,7 +553,7 @@ const doubanPage = `<!doctype html>
       const data = await response.json()
       const counters = data.counters || {}
       const cooldown = data.cooldown || {}
-      if (!logTotal) loadLogs()
+      loadLogs(false, queueLogRefresh)
       updateAPIBase(data)
       const badge = $("statusBadge")
       badge.className = "status " + (cooldown.active ? "bad" : "ok")
@@ -615,7 +644,7 @@ const doubanPage = `<!doctype html>
       } else {
         throw new Error(data.error || "接口没有返回检测结果")
       }
-      await load()
+      await load(true)
     } catch (error) {
       $("proxyTestSummary").textContent = "检测失败"
       $("proxyTestResults").innerHTML = '<div class="proxy-empty error">' + escapeHTML(error.message) + '</div>'
@@ -643,26 +672,26 @@ const doubanPage = `<!doctype html>
   }
   $("clearLogs").onclick = () => {
     if (confirm("确定清空全部请求日志？此操作无法撤销。")) action("/api/douban-api/logs/clear", "请求日志已清空", false).then((ok) => {
-      if (ok) loadLogs(true)
+      if (ok) loadLogs(true, true)
     })
   }
   let logSearchTimer = 0
   $("logQuery").oninput = () => {
     clearTimeout(logSearchTimer)
-    logSearchTimer = setTimeout(() => loadLogs(true), 250)
+    logSearchTimer = setTimeout(() => loadLogs(true, true), 250)
   }
-  $("logSource").onchange = () => loadLogs(true)
-  $("logStatus").onchange = () => loadLogs(true)
-  $("logLimit").onchange = () => loadLogs(true)
+  $("logSource").onchange = () => loadLogs(true, true)
+  $("logStatus").onchange = () => loadLogs(true, true)
+  $("logLimit").onchange = () => loadLogs(true, true)
   $("logPrev").onclick = () => {
     logOffset = Math.max(0, logOffset - logPageSize())
-    loadLogs()
+    loadLogs(false, true)
   }
   $("logNext").onclick = () => {
     logOffset += logPageSize()
-    loadLogs()
+    loadLogs(false, true)
   }
-  $("refresh").onclick = load
+  $("refresh").onclick = () => load(true)
   load()
   setInterval(load, 5000)
 </script>

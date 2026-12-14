@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.20",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.20/douban-api-0.1.20.zip",
+          "sha256": "3774d2946737cb2e093bab35702fd140b1bd830f8004e43e9766397a665bd6c8",
+          "size": 5726820,
+          "changelog": "修复管理页请求日志不自动刷新的问题：运行状态与请求日志现在每 5 秒自动更新，并保留当前筛选条件与页码；结果没有变化时不重绘表格，避免查看或复制日志时闪烁。",
+          "releasedAt": 1797280008
+        },
+        {
           "version": "0.1.19",
           "protocol": 1,
           "minServerVersion": "0.17.89",

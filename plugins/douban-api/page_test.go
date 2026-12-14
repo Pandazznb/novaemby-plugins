@@ -40,12 +40,19 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"/api/douban-api/logs?",
 		"logPrev",
 		"logNext",
-		"function loadLogs(resetOffset = false)",
+		"function loadLogs(resetOffset = false, queueIfBusy = false)",
 		`Number($("logLimit").value || 50)`,
+		"let logReloadQueued = false",
+		"loadLogs(false, queueLogRefresh)",
+		"loadLogs(true, true)",
+		"setInterval(load, 5000)",
 	} {
 		if !strings.Contains(doubanPage, want) {
 			t.Fatalf("doubanPage does not contain %q", want)
 		}
+	}
+	if strings.Contains(doubanPage, "if (!logTotal) loadLogs()") {
+		t.Fatal("request logs must refresh during status polling")
 	}
 	if strings.Contains(doubanPage, "counters.upstreamOK") {
 		t.Fatal("doubanPage must read the upstreamOk counter with the exact JSON field name")
