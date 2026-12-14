@@ -15,43 +15,32 @@ const doubanPage = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0f14">
 <title>豆瓣API</title>
 <style>
   :root {
-    color-scheme: light dark;
-    --bg: #f4f5f7;
-    --panel: #ffffff;
-    --text: #18181b;
-    --muted: #6b7280;
-    --border: #e4e4e7;
-    --soft: #f8f8f9;
-    --green: #15803d;
-    --green-bg: #dcfce7;
-    --amber: #b45309;
-    --amber-bg: #fef3c7;
-    --red: #b91c1c;
-    --red-bg: #fee2e2;
-    --blue: #1d4ed8;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #111214;
-      --panel: #1b1c1f;
-      --text: #f4f4f5;
-      --muted: #a1a1aa;
-      --border: #303136;
-      --soft: #222327;
-      --green: #86efac;
-      --green-bg: #17351f;
-      --amber: #fcd34d;
-      --amber-bg: #3b2b10;
-      --red: #fca5a5;
-      --red-bg: #3d1818;
-      --blue: #93c5fd;
-    }
+    color-scheme: dark;
+    --bg: #0b0f14;
+    --panel: #141a21;
+    --text: #e6edf3;
+    --muted: #a3b0bd;
+    --border: #2a3541;
+    --control-border: #64748b;
+    --soft: #1b232d;
+    --soft-hover: #25303c;
+    --accent: #1d4ed8;
+    --on-accent: #f8fafc;
+    --focus: #93c5fd;
+    --green: #86efac;
+    --green-bg: #12301f;
+    --amber: #fcd34d;
+    --amber-bg: #33260e;
+    --red: #fca5a5;
+    --red-bg: #3b1d22;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  html { background: var(--bg); }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; accent-color: var(--accent); }
   .page { max-width: 1120px; margin: 0 auto; padding: 24px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
   h1 { margin: 0; font-size: 22px; letter-spacing: 0; }
@@ -62,11 +51,11 @@ const doubanPage = `<!doctype html>
   .warn { color: var(--amber); background: var(--amber-bg); }
   .bad { color: var(--red); background: var(--red-bg); }
   .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-  .metric, .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+  .metric, .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .025); }
   .metric { padding: 16px; min-width: 0; }
   .api-panel { margin-bottom: 12px; }
   .api-row { display: flex; align-items: center; gap: 8px; }
-  .api-input { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 9px 11px; background: var(--soft); color: var(--text); }
+  .api-input { flex: 1; min-width: 0; border: 1px solid var(--control-border); border-radius: 6px; padding: 9px 11px; background: var(--soft); color: var(--text); }
   .metric-label { color: var(--muted); font-size: 12px; }
   .metric-value { margin-top: 5px; font-size: 24px; font-weight: 700; overflow-wrap: anywhere; }
   .metric-note { margin-top: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -82,11 +71,13 @@ const doubanPage = `<!doctype html>
   .cooldown { padding: 12px; border-radius: 6px; background: var(--soft); }
   .cooldown strong { display: block; margin-bottom: 3px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-  button { appearance: none; border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 6px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
-  button:hover { background: var(--soft); }
-  button.primary { border-color: #2563eb; background: #2563eb; color: #fff; }
+  button { appearance: none; border: 1px solid var(--control-border); background: var(--panel); color: var(--text); border-radius: 6px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--soft-hover); }
+  button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  button.primary:hover { background: color-mix(in oklch, var(--accent), var(--text) 10%); }
   button.danger { color: var(--red); }
   button:disabled { opacity: .55; cursor: wait; }
+  button:focus-visible, .api-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .table-wrap { overflow: auto; }
   table { width: 100%; border-collapse: collapse; min-width: 960px; }
   th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
@@ -150,9 +141,9 @@ const doubanPage = `<!doctype html>
       <div class="metric-note" id="cacheRate">-</div>
     </div>
     <div class="metric">
-      <div class="metric-label">接口请求</div>
-      <div class="metric-value" id="httpRequests">-</div>
-      <div class="metric-note" id="recentCount">-</div>
+      <div class="metric-label">豆瓣请求</div>
+      <div class="metric-value" id="upstreamRequestCount">-</div>
+      <div class="metric-note">不含管理页轮询</div>
     </div>
     <div class="metric">
       <div class="metric-label">元数据补全</div>
@@ -351,8 +342,7 @@ const doubanPage = `<!doctype html>
       const stale = Number(counters.staleHits || 0)
       const totalCache = hit + miss + stale
       $("cacheRate").textContent = totalCache ? "命中率 " + ((hit + stale) * 100 / totalCache).toFixed(1) + "%" : "尚无缓存请求"
-      $("httpRequests").textContent = number(counters.httpRequests)
-      $("recentCount").textContent = "上游请求 " + number(counters.upstreamRequests)
+      $("upstreamRequestCount").textContent = number(counters.upstreamRequests)
       $("metadataFound").textContent = number(counters.metadataFound)
       $("metadataCalls").textContent = "调用 " + number(counters.metadataCalls)
       $("version").textContent = "v" + (data.pluginVersion || "-")

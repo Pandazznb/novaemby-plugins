@@ -19,6 +19,9 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"function requestStatus(item)",
 		"number(counters.upstreamOk)",
 		"number(counters.upstreamNotFound)",
+		"id=\"upstreamRequestCount\"",
+		"不含管理页轮询",
+		"color-scheme: dark",
 		"未找到",
 		"失败",
 	} {
@@ -37,6 +40,9 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 	}
 	if strings.Contains(doubanPage, "真实失败") {
 		t.Fatal("doubanPage must use the concise failure label")
+	}
+	if strings.Contains(doubanPage, "接口请求") || strings.Contains(doubanPage, `id="httpRequests"`) {
+		t.Fatal("doubanPage must not show cumulative plugin requests including admin polling")
 	}
 	if strings.Contains(doubanPage, "escapeHTML(item.source") {
 		t.Fatal("request log must not render the stored source verbatim")

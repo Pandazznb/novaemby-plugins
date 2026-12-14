@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.14",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.14/douban-api-0.1.14.zip",
+          "sha256": "cfc8c5831ef55e9735961a4f244b592e6f283d6d0c501b42b46bfb10d0f9fe65",
+          "size": 5646434,
+          "changelog": "管理页改为固定暗色主题，提升面板层级、文字和控件对比度；首屏移除包含管理页轮询的累计“接口请求”，改为只显示实际豆瓣上游请求数。",
+          "releasedAt": 1797226272
+        },
+        {
           "version": "0.1.13",
           "protocol": 1,
           "minServerVersion": "0.17.89",
