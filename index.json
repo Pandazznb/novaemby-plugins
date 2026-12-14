@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.19",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.19/douban-api-0.1.19.zip",
+          "sha256": "0d61a66fa38b98d6bed29ad69c2676b6b72ea49bc6fce40fdda6fb5326b3bfb1",
+          "size": 5726289,
+          "changelog": "修复联通网络下 CMLiussss 阿里云 CDN 域名解析到不可达地址的问题：插件始终优先使用正常 DNS 和正常地址，仅在 DNS 失败、正常地址不可达或 1.5 秒内未建立连接时，于拨号层回退到 163.181.214.156。其他运营商继续走正常地址，请求地址和 TLS SNI 保持原始域名，不修改系统 DNS、hosts 或其他网络配置。",
+          "releasedAt": 1797279476
+        },
+        {
           "version": "0.1.18",
           "protocol": 1,
           "minServerVersion": "0.17.89",

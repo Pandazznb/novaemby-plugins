@@ -54,6 +54,11 @@ CMLiussss 腾讯云 CDN、Cors Proxy By Zwei、直连或兼容项“服务器代
 HTTP 状态、耗时、失败原因以及本次最快的可用节点。Nova 的插件设置表单只支持
 配置字段，不能放置测速按钮，因此测速入口位于插件管理页。
 
+阿里云 CDN 域名 `m.douban.cmliussss.com` 和 `movie.douban.cmliussss.com`
+始终优先使用正常 DNS 和正常地址。若 DNS 解析失败、正常地址不可达，或连接在
+1.5 秒内未建立，插件只在拨号层回退到阿里云 CDN 任播地址 `163.181.214.156`。
+请求地址和 TLS SNI 仍保持原始域名，不修改系统 hosts、DNS 或其他网络配置。
+
 ## 构建
 
 ```bash

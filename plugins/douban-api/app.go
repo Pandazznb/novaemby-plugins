@@ -277,6 +277,7 @@ func makeHTTPClient(proxyValue string, useNovaProxy bool, timeout time.Duration)
 	} else {
 		transport.Proxy = http.ProxyFromEnvironment
 	}
+	transport.DialContext = newCmliussssFallbackDialer(transport.DialContext).DialContext
 	return &http.Client{
 		Transport: transport,
 		Timeout:   timeout + 5*time.Second,
