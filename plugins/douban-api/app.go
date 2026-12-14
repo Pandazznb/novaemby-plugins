@@ -47,11 +47,12 @@ func (a *application) initialize(h *sdk.Host) error {
 		return fmt.Errorf("创建插件数据目录失败: %w", err)
 	}
 
-	state, err := openState(filepath.Join(h.DataDir(), "state.json"))
+	statePath := filepath.Join(h.DataDir(), "state.json")
+	state, err := openStateWithLogs(statePath, filepath.Join(h.DataDir(), "request-logs.jsonl"))
 	if err != nil {
 		h.Warn("状态文件损坏，已保留备份并重新创建", "error", err.Error())
-		_ = backupBrokenFile(filepath.Join(h.DataDir(), "state.json"))
-		state, err = openState(filepath.Join(h.DataDir(), "state.json"))
+		_ = backupBrokenFile(statePath)
+		state, err = openStateWithLogs(statePath, filepath.Join(h.DataDir(), "request-logs.jsonl"))
 	}
 	if err != nil {
 		return fmt.Errorf("读取状态文件失败: %w", err)
@@ -77,7 +78,7 @@ func (a *application) initialize(h *sdk.Host) error {
 	a.client = client
 	a.cache = cache
 	a.state = state
-	a.upstream = &upstreamClient{app: a}
+	a.upstream = &upstreamClient{app: a, providers: &doubanProxyState{}}
 	a.mu.Unlock()
 
 	if cfg.apiPort > 0 {
@@ -88,6 +89,7 @@ func (a *application) initialize(h *sdk.Host) error {
 
 	h.Info("豆瓣API 插件已启动",
 		"upstream", cfg.upstreamBase,
+		"doubanProxyMode", cfg.doubanProxyMode,
 		"useNovaProxy", cfg.useNovaProxy,
 		"cacheEntries", cache.size(),
 		"metadataEnabled", cfg.metadataEnabled,
@@ -122,6 +124,7 @@ func (a *application) configure(h *sdk.Host, cfg sdk.Config) error {
 	a.mu.Unlock()
 	h.Info("豆瓣API 配置已更新",
 		"upstream", next.upstreamBase,
+		"doubanProxyMode", next.doubanProxyMode,
 		"useNovaProxy", next.useNovaProxy,
 		"metadataEnabled", next.metadataEnabled,
 		"apiPort", next.apiPort,
@@ -232,7 +235,10 @@ func (a *application) wrap(fn func(*sdk.Request) *sdk.Response) sdk.HandlerFunc 
 				errText = http.StatusText(resp.Status)
 			}
 		}
-		if _, _, _, state, _ := a.runtime(); state != nil {
+		loggedPath := normalizedRoute(r.Path)
+		skipRequestLog := loggedPath == "/api/douban-api/page" || loggedPath == "/api/douban-api/status" ||
+			loggedPath == "/api/douban-api/logs"
+		if _, _, _, state, _ := a.runtime(); state != nil && !skipRequestLog {
 			state.recordRequest(
 				r.Method,
 				r.Path,

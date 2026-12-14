@@ -53,6 +53,9 @@ func (a *application) publicRoutes() map[string]sdk.HandlerFunc {
 	for _, route := range []string{
 		"GET /api/douban-api/page",
 		"GET /api/douban-api/status",
+		"GET /api/douban-api/proxy/test",
+		"GET /api/douban-api/logs",
+		"POST /api/douban-api/logs/clear",
 		"POST /api/douban-api/unban",
 		"POST /api/douban-api/cache/clear",
 	} {

@@ -37,7 +37,7 @@ func (a *application) getCachedResource(
 			return cacheResult{entry: entry, state: "stale"}, nil
 		}
 		return cacheResult{}, &httpError{
-			status:     http.StatusServiceUnavailable,
+			status:     http.StatusTooManyRequests,
 			message:    "豆瓣上游正在冷却且没有可用缓存：" + reason,
 			retryAfter: time.Until(until),
 		}

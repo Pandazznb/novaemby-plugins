@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLegacyUpstreamStatsAreSeparatedOnUpgrade(t *testing.T) {
@@ -30,6 +31,9 @@ func TestLegacyUpstreamStatsAreSeparatedOnUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.close()
+	for index := 0; index < 70; index++ {
+		state.recordRequest("GET", "/test", 200, time.Millisecond, "", "", requestLog{Action: "测试"}, true)
+	}
 	snapshot := state.snapshot()
 
 	if snapshot.StatsVersion != currentStatsVersion {
@@ -42,5 +46,8 @@ func TestLegacyUpstreamStatsAreSeparatedOnUpgrade(t *testing.T) {
 	if snapshot.LegacyUpstream == nil || snapshot.LegacyUpstream.Requests != 136 ||
 		snapshot.LegacyUpstream.OK != 129 || snapshot.LegacyUpstream.Failed != 6 {
 		t.Fatalf("legacy counters = %#v", snapshot.LegacyUpstream)
+	}
+	if len(snapshot.RecentRequests) != recentRequestLimit {
+		t.Fatalf("recent summary = %d, want %d", len(snapshot.RecentRequests), recentRequestLimit)
 	}
 }

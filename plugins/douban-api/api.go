@@ -50,6 +50,9 @@ func (a *application) routes() map[string]sdk.HandlerFunc {
 		"GET /image-proxy":                 a.wrap(a.handleImageProxy),
 		"GET /api/douban-api/page":         a.wrap(a.handlePage),
 		"GET /api/douban-api/status":       a.wrap(a.handleStatus),
+		"GET /api/douban-api/proxy/test":   a.wrap(a.handleProxyTest),
+		"GET /api/douban-api/logs":         a.wrap(a.handleLogs),
+		"POST /api/douban-api/logs/clear":  a.wrap(a.handleClearLogs),
 		"POST /api/douban-api/unban":       a.wrap(a.handleUnban),
 		"POST /api/douban-api/cache/clear": a.wrap(a.handleClearCache),
 	}
@@ -215,6 +218,10 @@ func (a *application) handleImageProxy(r *sdk.Request) *sdk.Response {
 func (a *application) handleStatus(_ *sdk.Request) *sdk.Response {
 	cfg, _, cache, state, _ := a.runtime()
 	snapshot := state.snapshot()
+	logTotal, logCapacity, logWarnings := 0, recentRequestLimit, uint64(0)
+	if state.requestLog != nil {
+		logTotal, logCapacity, logWarnings = state.requestLog.status()
+	}
 	apiPort, apiListening, apiListenError := a.apiState()
 	if apiPort == 0 {
 		apiPort = cfg.apiPort
@@ -235,21 +242,152 @@ func (a *application) handleStatus(_ *sdk.Request) *sdk.Response {
 		cooldown["remainingSeconds"] = max(0, int(time.Until(until).Seconds()))
 	}
 	return sdk.JSON(http.StatusOK, map[string]any{
-		"ok":              true,
-		"pluginVersion":   pluginVersion,
-		"upstreamBase":    cfg.upstreamBase,
-		"apiBaseURL":      cfg.apiBaseURL,
-		"apiPort":         apiPort,
-		"apiListening":    apiListening,
-		"apiListenError":  apiListenError,
-		"defaultAPIPort":  defaultAPIPort,
-		"metadataEnabled": cfg.metadataEnabled,
-		"useNovaProxy":    cfg.useNovaProxy,
-		"cooldown":        cooldown,
-		"cacheEntries":    cache.size(),
-		"counters":        snapshot.Counters,
-		"recentRequests":  snapshot.RecentRequests,
+		"ok":                 true,
+		"pluginVersion":      pluginVersion,
+		"upstreamBase":       cfg.upstreamBase,
+		"apiBaseURL":         cfg.apiBaseURL,
+		"apiPort":            apiPort,
+		"apiListening":       apiListening,
+		"apiListenError":     apiListenError,
+		"defaultAPIPort":     defaultAPIPort,
+		"metadataEnabled":    cfg.metadataEnabled,
+		"useNovaProxy":       cfg.useNovaProxy,
+		"doubanProxyMode":    string(cfg.doubanProxyMode),
+		"doubanProxy":        a.proxySnapshot(cfg),
+		"cooldown":           cooldown,
+		"cacheEntries":       cache.size(),
+		"counters":           snapshot.Counters,
+		"recentRequests":     state.recentRequests(recentRequestLimit),
+		"requestLogTotal":    logTotal,
+		"requestLogCapacity": logCapacity,
+		"requestLogWarnings": logWarnings,
 	})
+}
+
+func (a *application) proxySnapshot(cfg settings) map[string]any {
+	_, _, _, _, upstream := a.runtime()
+	if upstream == nil {
+		return (&doubanProxyState{}).snapshot(cfg)
+	}
+	return upstream.providers.snapshot(cfg)
+}
+
+func (a *application) handleProxyTest(_ *sdk.Request) *sdk.Response {
+	cfg, _, _, state, upstream := a.runtime()
+	if upstream == nil {
+		return responseForError(newHTTPError(http.StatusServiceUnavailable, "豆瓣数据代理尚未初始化"))
+	}
+	if until, reason, _ := state.cooldown(); !until.IsZero() {
+		return responseForError(&httpError{
+			status:     http.StatusTooManyRequests,
+			message:    "豆瓣上游正在冷却：" + reason,
+			retryAfter: time.Until(until),
+		})
+	}
+	query := url.Values{}
+	query.Set("q", "肖申克的救赎")
+	query.Set("type", "movie")
+	query.Set("count", "1")
+	target, err := buildSearchURL(cfg.upstreamBase, query)
+	if err != nil {
+		return responseForError(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.requestTimeout)
+	defer cancel()
+	attempts := make([]doubanProviderAttempt, 0, 5)
+	providers := upstream.providerPlan(cfg)
+	var lastErr error
+	var lastStatus int
+	for _, provider := range providers {
+		proxyTarget, err := resolveDoubanProviderURL(target, provider, cfg.doubanCustomProxy)
+		if err != nil {
+			lastErr = err
+			attempts = append(attempts, doubanProviderAttempt{
+				Provider: provider, ProviderName: providerLabel(provider),
+				OK: false, Reason: err.Error(),
+			})
+			continue
+		}
+		started := time.Now()
+		state.addCounter(func(s *counters) { s.UpstreamRequests++ })
+		result, _, err := upstream.fetchOnce(ctx, cfg, proxyTarget, "application/json", true)
+		duration := time.Since(started)
+		attempt := doubanProviderAttempt{
+			Provider: provider, ProviderName: providerLabel(provider),
+			OK: err == nil, DurationMs: duration.Milliseconds(),
+		}
+		if err != nil {
+			state.addCounter(func(s *counters) { s.UpstreamFailed++ })
+			upstream.recordProviderFailure(provider, providerFailureReason(err))
+			attempt.Reason = providerFailureReason(err)
+			attempts = append(attempts, attempt)
+			lastErr = err
+			var he *httpError
+			if errors.As(err, &he) {
+				lastStatus = he.status
+			}
+			continue
+		}
+		state.addCounter(func(s *counters) { s.UpstreamOK++ })
+		upstream.recordProviderSuccess(provider, duration)
+		attempts = append(attempts, attempt)
+		return sdk.JSON(http.StatusOK, map[string]any{
+			"ok":           true,
+			"provider":     string(provider),
+			"providerName": providerLabel(provider),
+			"durationMs":   duration.Milliseconds(),
+			"attempts":     attempts,
+			"probeBytes":   len(result.body),
+		})
+	}
+	if lastErr == nil {
+		lastErr = newHTTPError(http.StatusBadGateway, "没有可检测的豆瓣数据代理节点")
+	}
+	responseStatus := http.StatusBadGateway
+	if lastStatus == http.StatusTooManyRequests {
+		responseStatus = http.StatusTooManyRequests
+	}
+	return sdk.JSON(responseStatus, map[string]any{
+		"ok":       false,
+		"error":    lastErr.Error(),
+		"attempts": attempts,
+	})
+}
+
+func (a *application) handleLogs(r *sdk.Request) *sdk.Response {
+	_, _, _, state, _ := a.runtime()
+	offset, err := strconv.Atoi(firstNonEmpty(r.Query.Get("offset"), "0"))
+	if err != nil {
+		return responseForError(newHTTPError(http.StatusBadRequest, "offset 必须是整数"))
+	}
+	limit, err := strconv.Atoi(firstNonEmpty(r.Query.Get("limit"), strconv.Itoa(defaultLogPageSize)))
+	if err != nil {
+		return responseForError(newHTTPError(http.StatusBadRequest, "limit 必须是整数"))
+	}
+	filter, err := normalizeRequestLogFilter(requestLogFilter{
+		Query:  r.Query.Get("q"),
+		Source: r.Query.Get("source"),
+		Status: r.Query.Get("status"),
+		Offset: offset,
+		Limit:  limit,
+	})
+	if err != nil {
+		return responseForError(err)
+	}
+	page, err := state.queryRequests(filter)
+	if err != nil {
+		return responseForError(err)
+	}
+	page.WriteFailed = state.requestLogError()
+	return sdk.JSON(http.StatusOK, page)
+}
+
+func (a *application) handleClearLogs(_ *sdk.Request) *sdk.Response {
+	_, _, _, state, _ := a.runtime()
+	if err := state.clearRequests(); err != nil {
+		return responseForError(err)
+	}
+	return sdk.JSON(http.StatusOK, map[string]any{"ok": true, "message": "请求日志已清空"})
 }
 
 func (a *application) handleUnban(_ *sdk.Request) *sdk.Response {

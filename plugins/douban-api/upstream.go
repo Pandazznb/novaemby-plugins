@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -43,7 +44,8 @@ type inflightCall struct {
 }
 
 type upstreamClient struct {
-	app *application
+	app       *application
+	providers *doubanProxyState
 
 	requestMu sync.Mutex
 	lastStart time.Time
@@ -54,9 +56,13 @@ type upstreamClient struct {
 
 func (c *upstreamClient) fetch(ctx context.Context, target, accept string) (fetchResult, error) {
 	cfg, _, _, state, _ := c.app.runtime()
+	// 自定义上游通常已是兼容反代，不应再改写它的主机名。
+	if cfg.doubanProxyMode == providerAuto && !isDoubanSource(cfg.upstreamBase) {
+		cfg.doubanProxyMode = providerDirect
+	}
 	if until, reason, _ := state.cooldown(); !until.IsZero() {
 		return fetchResult{}, &httpError{
-			status:     http.StatusServiceUnavailable,
+			status:     http.StatusTooManyRequests,
 			message:    "豆瓣上游正在冷却：" + reason,
 			retryAfter: time.Until(until),
 		}
@@ -104,40 +110,179 @@ func (c *upstreamClient) fetchOwner(ctx context.Context, cfg settings, state *st
 	}
 	c.lastStart = time.Now()
 
-	for attempt := 0; attempt < 2; attempt++ {
-		state.addCounter(func(s *counters) { s.UpstreamRequests++ })
-		result, retry, err := c.fetchOnce(ctx, cfg, target, accept)
-		if err == nil {
-			state.addCounter(func(s *counters) { s.UpstreamOK++ })
-			return result
-		}
-		if isUpstreamNotFound(err) {
-			state.addCounter(func(s *counters) { s.UpstreamNotFound++ })
-		} else {
-			state.addCounter(func(s *counters) { s.UpstreamFailed++ })
-		}
-		if retry && attempt == 0 {
-			timer := time.NewTimer(2 * time.Second)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return fetchResult{err: contextError(ctx)}
-			case <-timer.C:
-				continue
-			}
-		}
-		if retry {
-			reason := fmt.Sprintf("连续 HTTP 403：%s", target)
-			c.app.stateBlock(reason, forbiddenCooldown)
-			return fetchResult{err: &httpError{
-				status:     http.StatusServiceUnavailable,
-				message:    "豆瓣上游连续拒绝请求",
-				retryAfter: forbiddenCooldown,
-			}}
-		}
-		return fetchResult{err: err}
+	providers := c.providerPlan(cfg)
+	if strings.EqualFold(accept, "text/html") {
+		providers = []doubanProvider{providerDirect}
 	}
-	return fetchResult{err: newHTTPError(http.StatusBadGateway, "豆瓣上游请求失败")}
+	needsJSON := strings.Contains(strings.ToLower(accept), "application/json")
+	var lastErr error
+	for _, provider := range providers {
+		result, err := c.fetchProvider(ctx, cfg, state, provider, target, accept, needsJSON)
+		if err == nil {
+			c.recordProviderSuccess(provider, result.duration)
+			return result.fetchResult
+		}
+		lastErr = err
+		if isUpstreamNotFound(err) {
+			return fetchResult{err: err}
+		}
+		c.recordProviderFailure(provider, providerFailureReason(err))
+		if !shouldSwitchProvider(err) {
+			return fetchResult{err: err}
+		}
+	}
+	if lastErr == nil {
+		lastErr = newHTTPError(http.StatusBadGateway, "豆瓣上游请求失败")
+	}
+	if isProviderVerificationError(lastErr) {
+		c.app.stateBlock("所有数据代理节点均返回验证页", verifyCooldown)
+	} else if isProviderRateLimitError(lastErr) {
+		c.app.stateBlock("所有数据代理节点均触发 HTTP 429", rateLimitCooldown)
+	} else if isProviderForbiddenError(lastErr) {
+		c.app.stateBlock("所有数据代理节点均返回 HTTP 403", forbiddenCooldown)
+	}
+	return fetchResult{err: lastErr}
+}
+
+type providerFetchResult struct {
+	fetchResult
+	duration time.Duration
+}
+
+func (c *upstreamClient) fetchProvider(
+	ctx context.Context,
+	cfg settings,
+	state *stateStore,
+	provider doubanProvider,
+	target string,
+	accept string,
+	needsJSON bool,
+) (providerFetchResult, error) {
+	proxyTarget, err := resolveDoubanProviderURL(target, provider, cfg.doubanCustomProxy)
+	if err != nil {
+		return providerFetchResult{}, newHTTPError(http.StatusBadGateway, err.Error())
+	}
+	result, retry, err := c.fetchOnceProvider(ctx, cfg, state, provider, proxyTarget, accept, needsJSON)
+	if provider != providerDirect || err == nil || !retry {
+		return result, err
+	}
+
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return providerFetchResult{duration: result.duration}, contextError(ctx)
+	case <-timer.C:
+	}
+	timer.Stop()
+	retryResult, _, retryErr := c.fetchOnceProvider(ctx, cfg, state, provider, proxyTarget, accept, needsJSON)
+	retryResult.duration += result.duration
+	if retryErr != nil && isProviderForbiddenError(retryErr) {
+		c.app.stateBlock("连续 HTTP 403", forbiddenCooldown)
+		return retryResult, &httpError{
+			status:     http.StatusTooManyRequests,
+			message:    "豆瓣上游连续拒绝请求",
+			retryAfter: forbiddenCooldown,
+		}
+	}
+	return retryResult, retryErr
+}
+
+func (c *upstreamClient) fetchOnceProvider(
+	ctx context.Context,
+	cfg settings,
+	state *stateStore,
+	provider doubanProvider,
+	target string,
+	accept string,
+	needsJSON bool,
+) (providerFetchResult, bool, error) {
+	state.addCounter(func(s *counters) { s.UpstreamRequests++ })
+	started := time.Now()
+	result, retry, err := c.fetchOnce(ctx, cfg, target, accept, needsJSON)
+	duration := time.Since(started)
+	if err == nil {
+		state.addCounter(func(s *counters) { s.UpstreamOK++ })
+	} else if isUpstreamNotFound(err) {
+		state.addCounter(func(s *counters) { s.UpstreamNotFound++ })
+	} else {
+		state.addCounter(func(s *counters) { s.UpstreamFailed++ })
+	}
+	if provider == providerDirect && isProviderRateLimitError(err) {
+		c.app.stateBlock("HTTP 429 限流", rateLimitCooldown)
+	}
+	return providerFetchResult{fetchResult: result, duration: duration}, retry, err
+}
+
+func (c *upstreamClient) providerPlan(cfg settings) []doubanProvider {
+	if cfg.doubanProxyMode == "" {
+		cfg.doubanProxyMode = providerAuto
+	}
+	if c.providers == nil {
+		return []doubanProvider{providerDirect}
+	}
+	return c.providers.plan(cfg, time.Now())
+}
+
+func (c *upstreamClient) recordProviderSuccess(provider doubanProvider, duration time.Duration) {
+	if c.providers != nil {
+		c.providers.recordSuccess(provider, duration)
+	}
+}
+
+func (c *upstreamClient) recordProviderFailure(provider doubanProvider, reason string) {
+	if c.providers != nil {
+		c.providers.recordFailure(provider, reason)
+	}
+}
+
+func providerFailureReason(err error) string {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.message
+	}
+	if err == nil {
+		return "未知错误"
+	}
+	return err.Error()
+}
+
+func shouldSwitchProvider(err error) bool {
+	if err == nil || isUpstreamNotFound(err) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.status == http.StatusForbidden ||
+			he.status == http.StatusTooManyRequests ||
+			he.status == http.StatusBadGateway ||
+			he.status == http.StatusGatewayTimeout
+	}
+	return true
+}
+
+func isProviderForbiddenError(err error) bool {
+	var he *httpError
+	return errors.As(err, &he) && he.status == http.StatusForbidden
+}
+
+func isProviderRateLimitError(err error) bool {
+	var he *httpError
+	return errors.As(err, &he) && strings.Contains(he.message, "429")
+}
+
+func isProviderVerificationError(err error) bool {
+	var he *httpError
+	return errors.As(err, &he) && strings.Contains(he.message, "验证")
+}
+
+func isDoubanSource(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "douban.com" || strings.HasSuffix(host, ".douban.com")
 }
 
 func isUpstreamNotFound(err error) bool {
@@ -145,7 +290,7 @@ func isUpstreamNotFound(err error) bool {
 	return errors.As(err, &he) && he.status == http.StatusNotFound
 }
 
-func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, accept string) (fetchResult, bool, error) {
+func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, accept string, needsJSON bool) (fetchResult, bool, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, cfg.requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
@@ -183,11 +328,9 @@ func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, ac
 		strings.Contains(finalURL, "accounts.douban.com/passport/login") ||
 		verificationPattern.MatchString(text)
 	if verification {
-		reason := fmt.Sprintf("验证页 HTTP %d", resp.StatusCode)
-		c.app.stateBlock(reason, verifyCooldown)
 		return fetchResult{}, false, &httpError{
-			status:     http.StatusServiceUnavailable,
-			message:    "豆瓣上游要求验证",
+			status:     http.StatusTooManyRequests,
+			message:    fmt.Sprintf("豆瓣上游要求验证（HTTP %d）", resp.StatusCode),
 			retryAfter: verifyCooldown,
 		}
 	}
@@ -195,10 +338,9 @@ func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, ac
 		return fetchResult{}, true, newHTTPError(http.StatusForbidden, "豆瓣返回 HTTP 403")
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		c.app.stateBlock("HTTP 429 限流", rateLimitCooldown)
 		return fetchResult{}, false, &httpError{
-			status:     http.StatusServiceUnavailable,
-			message:    "豆瓣上游触发限流",
+			status:     http.StatusTooManyRequests,
+			message:    "豆瓣上游触发 HTTP 429 限流",
 			retryAfter: rateLimitCooldown,
 		}
 	}
@@ -208,11 +350,31 @@ func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, ac
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fetchResult{}, false, newHTTPError(http.StatusBadGateway, fmt.Sprintf("豆瓣上游返回 HTTP %d", resp.StatusCode))
 	}
+	if needsJSON {
+		contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+		if strings.Contains(contentType, "text/html") || looksLikeHTML(body) {
+			return fetchResult{}, false, newHTTPError(http.StatusBadGateway, "豆瓣代理节点返回了非 JSON 页面")
+		}
+		if _, err := parseJSONBody(body); err != nil {
+			return fetchResult{}, false, newHTTPError(http.StatusBadGateway, "豆瓣代理节点返回了无效 JSON")
+		}
+	}
 	return fetchResult{
 		body:        body,
 		contentType: resp.Header.Get("Content-Type"),
 		finalURL:    finalURL,
 	}, false, nil
+}
+
+func looksLikeHTML(body []byte) bool {
+	sample := strings.ToLower(string(body))
+	if len(sample) > 512 {
+		sample = sample[:512]
+	}
+	sample = strings.TrimSpace(sample)
+	return strings.HasPrefix(sample, "<!doctype") ||
+		strings.HasPrefix(sample, "<html") ||
+		strings.Contains(sample, "<title>")
 }
 
 func (a *application) stateBlock(reason string, duration time.Duration) {

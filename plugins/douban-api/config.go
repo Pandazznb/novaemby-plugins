@@ -24,6 +24,8 @@ const (
 
 type settings struct {
 	upstreamBase       string
+	doubanProxyMode    doubanProvider
+	doubanCustomProxy  string
 	apiBaseURL         string
 	apiPort            int
 	requestTimeout     time.Duration
@@ -41,6 +43,17 @@ func settingsFromConfig(c sdk.Config) (settings, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return settings{}, fmt.Errorf("豆瓣上游地址必须是有效的 http 或 https 地址")
+	}
+	proxyMode, err := parseDoubanProxyMode(c.String("doubanProxyMode"))
+	if err != nil {
+		return settings{}, err
+	}
+	customProxy, err := validateDoubanCustomProxy(c.String("doubanCustomProxy"))
+	if err != nil {
+		return settings{}, err
+	}
+	if proxyMode == providerCustom && customProxy == "" {
+		return settings{}, fmt.Errorf("选择自定义豆瓣数据代理时必须填写代理地址")
 	}
 
 	timeout := cfgInt(c, "requestTimeoutSec", 15)
@@ -61,6 +74,8 @@ func settingsFromConfig(c sdk.Config) (settings, error) {
 	}
 	return settings{
 		upstreamBase:       base,
+		doubanProxyMode:    proxyMode,
+		doubanCustomProxy:  customProxy,
 		apiBaseURL:         "",
 		apiPort:            defaultAPIPort,
 		requestTimeout:     time.Duration(timeout) * time.Second,

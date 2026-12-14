@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,12 +69,13 @@ type persistedState struct {
 const currentStatsVersion = 2
 
 type stateStore struct {
-	mu      sync.Mutex
-	path    string
-	data    persistedState
-	timer   *time.Timer
-	dirty   bool
-	lastErr error
+	mu         sync.Mutex
+	path       string
+	data       persistedState
+	timer      *time.Timer
+	dirty      bool
+	lastErr    error
+	requestLog *requestLogStore
 }
 
 func openState(path string) (*stateStore, error) {
@@ -90,6 +93,7 @@ func openState(path string) (*stateStore, error) {
 	if s.data.RecentRequests == nil {
 		s.data.RecentRequests = []recentRequest{}
 	}
+	s.data.RecentRequests = trimRecentRequests(s.data.RecentRequests)
 	if s.data.StatsVersion < currentStatsVersion {
 		if s.data.Counters.UpstreamRequests > 0 || s.data.Counters.UpstreamOK > 0 || s.data.Counters.UpstreamFailed > 0 {
 			s.data.LegacyUpstream = &legacyUpstreamCounters{
@@ -104,6 +108,41 @@ func openState(path string) (*stateStore, error) {
 		s.data.Counters.UpstreamFailed = 0
 		s.data.StatsVersion = currentStatsVersion
 		s.markDirtyLocked()
+	}
+	return s, nil
+}
+
+func openStateWithLogs(path string, logFile string) (*stateStore, error) {
+	s, err := openState(path)
+	if err != nil {
+		return nil, err
+	}
+	logs, err := openRequestLog(logFile, requestLogCapacity)
+	if err != nil {
+		return nil, err
+	}
+	s.requestLog = logs
+	if s.data.RecentRequests == nil {
+		s.data.RecentRequests = []recentRequest{}
+	}
+	existing := make(map[string]bool)
+	for _, entry := range logs.after(0) {
+		existing[requestLogKey(entry)] = true
+	}
+	for _, entry := range s.data.RecentRequests {
+		if key := requestLogKey(entry); !existing[key] {
+			_ = logs.append(entry)
+			existing[key] = true
+		}
+	}
+	lastSummaryAt := int64(0)
+	if len(s.data.RecentRequests) > 0 {
+		lastSummaryAt = s.data.RecentRequests[len(s.data.RecentRequests)-1].At
+	}
+	pendingLogs := logs.after(lastSummaryAt)
+	if len(s.data.RecentRequests) == 0 && len(pendingLogs) > 0 {
+		start := max(0, len(pendingLogs)-recentRequestLimit)
+		s.data.RecentRequests = append([]recentRequest(nil), pendingLogs[start:]...)
 	}
 	return s, nil
 }
@@ -166,6 +205,7 @@ func (s *stateStore) recordRequest(method, path string, status int, duration tim
 		Cache:      cache,
 		Error:      errText,
 	}
+	s.appendLogLocked(entry)
 	if keepRecent {
 		s.appendRecentLocked(entry)
 	}
@@ -186,7 +226,7 @@ func (s *stateStore) recordMetadata(detail string, outcome metadataOutcome, stat
 		s.data.Counters.MetadataFailed++
 		s.data.Counters.MetadataErrors++
 	}
-	s.appendRecentLocked(recentRequest{
+	entry := recentRequest{
 		At:         time.Now().UnixMilli(),
 		Action:     "元数据补全",
 		Detail:     detail,
@@ -197,16 +237,74 @@ func (s *stateStore) recordMetadata(detail string, outcome metadataOutcome, stat
 		DurationMS: duration.Milliseconds(),
 		Outcome:    string(outcome),
 		Error:      errText,
-	})
+	}
+	s.appendLogLocked(entry)
+	s.appendRecentLocked(entry)
 	s.markDirtyLocked()
 	s.mu.Unlock()
 }
 
+func (s *stateStore) appendLogLocked(entry recentRequest) {
+	if s.requestLog == nil {
+		return
+	}
+	if err := s.requestLog.append(entry); err != nil {
+		s.lastErr = fmt.Errorf("请求日志写入失败: %w", err)
+	}
+}
+
 func (s *stateStore) appendRecentLocked(entry recentRequest) {
 	s.data.RecentRequests = append(s.data.RecentRequests, entry)
-	if len(s.data.RecentRequests) > 30 {
-		s.data.RecentRequests = append([]recentRequest(nil), s.data.RecentRequests[len(s.data.RecentRequests)-30:]...)
+	s.data.RecentRequests = trimRecentRequests(s.data.RecentRequests)
+}
+
+func trimRecentRequests(entries []recentRequest) []recentRequest {
+	if len(entries) <= recentRequestLimit {
+		return entries
 	}
+	return append([]recentRequest(nil), entries[len(entries)-recentRequestLimit:]...)
+}
+
+func (s *stateStore) recentRequests(limit int) []recentRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	limit = min(max(limit, 1), recentRequestLimit)
+	start := max(0, len(s.data.RecentRequests)-limit)
+	return append([]recentRequest(nil), s.data.RecentRequests[start:]...)
+}
+
+func (s *stateStore) queryRequests(filter requestLogFilter) (requestLogPage, error) {
+	page := requestLogPage{Offset: filter.Offset, Limit: filter.Limit}
+	if s.requestLog == nil {
+		all := s.recentRequests(recentRequestLimit)
+		items, total := filterRequests(all, filter)
+		page.Items = items
+		page.Total = total
+		page.Capacity = recentRequestLimit
+		return page, nil
+	}
+	return s.requestLog.query(filter)
+}
+
+func (s *stateStore) clearRequests() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.RecentRequests = []recentRequest{}
+	s.lastErr = nil
+	s.markDirtyLocked()
+	if s.requestLog == nil {
+		return nil
+	}
+	if err := s.requestLog.clear(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *stateStore) requestLogError() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastErr != nil && strings.Contains(s.lastErr.Error(), "请求日志")
 }
 
 func (s *stateStore) addCounter(update func(*counters)) {
@@ -252,7 +350,16 @@ func (s *stateStore) close() error {
 		s.timer = nil
 	}
 	s.mu.Unlock()
-	return s.flush()
+	stateErr := s.flush()
+	s.mu.Lock()
+	logs := s.requestLog
+	s.mu.Unlock()
+	if logs != nil {
+		if err := logs.close(); err != nil && stateErr == nil {
+			stateErr = err
+		}
+	}
+	return stateErr
 }
 
 func writeFileAtomic(path string, body []byte, mode os.FileMode) error {

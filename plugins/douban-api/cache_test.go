@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -24,6 +25,7 @@ func newTestApplication(t *testing.T, base string) *application {
 	app := &application{
 		settings: settings{
 			upstreamBase:       base,
+			doubanProxyMode:    providerAuto,
 			requestTimeout:     time.Second,
 			minRequestInterval: 0,
 			metadataEnabled:    true,
@@ -32,7 +34,7 @@ func newTestApplication(t *testing.T, base string) *application {
 		cache:  cache,
 		state:  state,
 	}
-	app.upstream = &upstreamClient{app: app}
+	app.upstream = &upstreamClient{app: app, providers: &doubanProxyState{}}
 	return app
 }
 
@@ -75,6 +77,26 @@ func TestCachedResourceFallsBackDuringCooldown(t *testing.T) {
 	}
 }
 
+func TestCooldownReturnsRetryableStatusWithoutCache(t *testing.T) {
+	app := newTestApplication(t, "http://example.invalid")
+	app.state.block("HTTP 429 限流", time.Minute)
+
+	_, err := app.getCachedResource(context.Background(), "missing", time.Hour, "application/json",
+		func(context.Context, string) (cacheEntry, error) {
+			t.Fatal("loader should not be called during cooldown")
+			return cacheEntry{}, nil
+		})
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusTooManyRequests || he.retryAfter <= 0 {
+		t.Fatalf("unexpected cooldown error: %#v", err)
+	}
+
+	resp := responseForError(err)
+	if resp.Status != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("unexpected HTTP response: status=%d retry-after=%q", resp.Status, resp.Header.Get("Retry-After"))
+	}
+}
+
 func TestForbiddenResponseStartsCooldown(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -82,6 +104,7 @@ func TestForbiddenResponseStartsCooldown(t *testing.T) {
 	defer server.Close()
 	app := newTestApplication(t, server.URL)
 	app.client = server.Client()
+	app.settings.doubanProxyMode = providerDirect
 
 	_, err := app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/1", "application/json")
 	if err == nil {
@@ -90,6 +113,10 @@ func TestForbiddenResponseStartsCooldown(t *testing.T) {
 	until, reason, count := app.state.cooldown()
 	if until.IsZero() || reason == "" || count != 1 {
 		t.Fatalf("cooldown = %v %q %d", until, reason, count)
+	}
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusTooManyRequests || he.retryAfter <= 0 {
+		t.Fatalf("unexpected forbidden response: %#v", err)
 	}
 	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 2 ||
 		snapshot.Counters.UpstreamFailed != 2 || snapshot.Counters.UpstreamOK != 0 ||
@@ -105,6 +132,7 @@ func TestRateLimitStartsCooldownImmediately(t *testing.T) {
 	defer server.Close()
 	app := newTestApplication(t, server.URL)
 	app.client = server.Client()
+	app.settings.doubanProxyMode = providerDirect
 
 	_, err := app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/1", "application/json")
 	if err == nil {
@@ -113,10 +141,22 @@ func TestRateLimitStartsCooldownImmediately(t *testing.T) {
 	if until, _, _ := app.state.cooldown(); until.IsZero() {
 		t.Fatal("expected cooldown")
 	}
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusTooManyRequests || he.retryAfter <= 0 {
+		t.Fatalf("unexpected rate-limit response: %#v", err)
+	}
 	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 1 ||
 		snapshot.Counters.UpstreamFailed != 1 || snapshot.Counters.UpstreamOK != 0 ||
 		snapshot.Counters.UpstreamNotFound != 0 {
 		t.Fatalf("unexpected counters: %#v", snapshot.Counters)
+	}
+
+	_, err = app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/2", "application/json")
+	if !errors.As(err, &he) || he.status != http.StatusTooManyRequests || he.retryAfter <= 0 {
+		t.Fatalf("unexpected cooldown response: %#v", err)
+	}
+	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamRequests != 1 {
+		t.Fatalf("request sent during cooldown: %#v", snapshot.Counters)
 	}
 }
 
@@ -133,6 +173,7 @@ func TestForbiddenRetryCountsEachAttempt(t *testing.T) {
 	defer server.Close()
 	app := newTestApplication(t, server.URL)
 	app.client = server.Client()
+	app.settings.doubanProxyMode = providerDirect
 
 	result, err := app.upstream.fetch(context.Background(), server.URL+"/rexxar/api/v2/movie/1", "application/json")
 	if err != nil {

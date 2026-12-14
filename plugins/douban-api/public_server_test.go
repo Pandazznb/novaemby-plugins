@@ -35,7 +35,7 @@ func TestPublicHandlerExposesAPIAndHidesAdminRoutes(t *testing.T) {
 		t.Fatalf("unexpected health body: %s", health.Body.String())
 	}
 
-	for _, target := range []string{"/api/douban-api/status", "/api/douban-api/page"} {
+	for _, target := range []string{"/api/douban-api/status", "/api/douban-api/proxy/test", "/api/douban-api/page", "/api/douban-api/logs"} {
 		resp := httptest.NewRecorder()
 		handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, target, nil))
 		if resp.Code != http.StatusNotFound {

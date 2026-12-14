@@ -24,6 +24,14 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"color-scheme: dark",
 		"未找到",
 		"失败",
+		"请求日志",
+		"搜索操作、详情或路径",
+		"每页 200 条",
+		"清空日志",
+		"/api/douban-api/logs?",
+		"logPrev",
+		"logNext",
+		"function loadLogs(resetOffset = false)",
 	} {
 		if !strings.Contains(doubanPage, want) {
 			t.Fatalf("doubanPage does not contain %q", want)
@@ -46,6 +54,9 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 	}
 	if strings.Contains(doubanPage, "escapeHTML(item.source") {
 		t.Fatal("request log must not render the stored source verbatim")
+	}
+	if strings.Contains(doubanPage, "最多显示 30 条") {
+		t.Fatal("request log must not be limited to 30 entries")
 	}
 }
 

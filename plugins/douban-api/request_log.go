@@ -53,6 +53,15 @@ func describeRequest(r *sdk.Request) requestLog {
 	case route == "/api/douban-api/status":
 		info.Action = "读取管理页状态"
 		info.Detail = "后台自动刷新"
+	case route == "/api/douban-api/proxy/test":
+		info.Action = "检测数据代理"
+		info.Detail = "逐个测试豆瓣代理节点"
+	case route == "/api/douban-api/logs":
+		info.Action = "查询请求日志"
+		info.Detail = firstNonEmpty(r.Query.Get("q"), "全部记录")
+	case route == "/api/douban-api/logs/clear":
+		info.Action = "清空请求日志"
+		info.Detail = "管理员操作"
 	case route == "/api/douban-api/unban":
 		info.Action = "解除豆瓣冷却"
 		info.Detail = "管理员操作"
@@ -67,14 +76,14 @@ func describeRequest(r *sdk.Request) requestLog {
 }
 
 func shouldShowInRecent(method, requestPath string) bool {
-	if method != http.MethodGet && method != http.MethodHead {
+	if method == http.MethodPost {
 		return true
 	}
 	switch normalizedRoute(requestPath) {
-	case "/api/douban-api/page", "/api/douban-api/status":
+	case "/api/douban-api/page", "/api/douban-api/status", "/api/douban-api/logs":
 		return false
 	default:
-		return true
+		return method == http.MethodGet || method == http.MethodHead
 	}
 }
 

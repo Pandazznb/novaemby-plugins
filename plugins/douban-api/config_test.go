@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Mzxya/novaemby-plugins/sdk"
@@ -15,6 +16,33 @@ func TestSettingsUseDirectConnectionByDefault(t *testing.T) {
 	}
 	if cfg.useNovaProxy {
 		t.Fatal("useNovaProxy should default to false")
+	}
+	if cfg.doubanProxyMode != providerAuto {
+		t.Fatalf("doubanProxyMode = %q, want auto", cfg.doubanProxyMode)
+	}
+}
+
+func TestSettingsValidateDoubanDataProxy(t *testing.T) {
+	cfg, err := settingsFromConfig(sdk.Config{
+		"doubanProxyMode":   "cmliussss-cdn-ali",
+		"doubanCustomProxy": "https://proxy.example/?url={url}",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.doubanProxyMode != providerCmliussssAli {
+		t.Fatalf("mode = %q", cfg.doubanProxyMode)
+	}
+	_, err = settingsFromConfig(sdk.Config{"doubanProxyMode": "custom"})
+	if err == nil || !strings.Contains(err.Error(), "必须填写") {
+		t.Fatalf("custom without URL error = %v", err)
+	}
+	_, err = settingsFromConfig(sdk.Config{
+		"doubanProxyMode":   "custom",
+		"doubanCustomProxy": "file:///tmp/proxy",
+	})
+	if err == nil {
+		t.Fatal("non-http custom proxy should fail")
 	}
 }
 

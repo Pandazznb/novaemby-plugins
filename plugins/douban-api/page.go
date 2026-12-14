@@ -92,11 +92,20 @@ const doubanPage = `<!doctype html>
   .empty { padding: 28px 16px; color: var(--muted); text-align: center; }
   .message { min-height: 20px; margin-top: 10px; color: var(--muted); }
   .message.err { color: var(--red); }
+  .log-toolbar { display: grid; grid-template-columns: minmax(210px, 1fr) 160px 150px 112px auto; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .log-toolbar input, .log-toolbar select { width: 100%; min-width: 0; border: 1px solid var(--control-border); border-radius: 6px; padding: 8px 10px; background: var(--soft); color: var(--text); font: inherit; }
+  .log-toolbar input:focus-visible, .log-toolbar select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .log-toolbar button { white-space: nowrap; }
+  .log-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); }
+  .pager { display: flex; align-items: center; gap: 8px; }
+  .pager button { padding: 6px 10px; }
   @media (max-width: 860px) {
     .page { padding: 16px; }
     .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .split { grid-template-columns: 1fr; }
     .api-row { align-items: stretch; flex-direction: column; }
+    .log-toolbar { grid-template-columns: 1fr 1fr; }
+    .log-toolbar input { grid-column: 1 / -1; }
   }
   @media (max-width: 520px) {
     header { align-items: flex-start; }
@@ -105,6 +114,10 @@ const doubanPage = `<!doctype html>
     .metric-value { font-size: 21px; }
     .row { align-items: flex-start; flex-direction: column; gap: 2px; }
     .row-value { text-align: left; }
+    .log-toolbar { grid-template-columns: 1fr; }
+    .log-toolbar input { grid-column: auto; }
+    .log-footer { align-items: stretch; flex-direction: column; }
+    .pager { justify-content: space-between; }
   }
 </style>
 </head>
@@ -164,12 +177,15 @@ const doubanPage = `<!doctype html>
           <div class="subtitle" id="cooldownDetail">-</div>
         </div>
         <div class="rows" style="margin-top:14px">
+          <div class="row"><span class="row-label">数据代理</span><span class="row-value" id="proxyMode">-</span></div>
+          <div class="row"><span class="row-label">代理节点</span><span class="row-value" id="proxyNodes">-</span></div>
           <div class="row"><span class="row-label">API 入口</span><span class="row-value" id="apiListen">-</span></div>
           <div class="row"><span class="row-label">豆瓣请求</span><span class="row-value" id="upstreamStats">-</span></div>
           <div class="row"><span class="row-label">缓存命中 / 未命中 / 旧缓存</span><span class="row-value" id="cacheStats">-</span></div>
           <div class="row"><span class="row-label">冷却次数</span><span class="row-value" id="blockCount">-</span></div>
         </div>
         <div class="actions">
+          <button class="primary" id="testProxy">检测数据代理</button>
           <button class="primary" id="unban">解除冷却</button>
           <button class="danger" id="clearCache">清空缓存</button>
           <button id="refresh">立即刷新</button>
@@ -194,11 +210,45 @@ const doubanPage = `<!doctype html>
 
   <section class="panel" style="margin-top:12px">
     <div class="panel-head">
-      <div class="panel-title">最近请求</div>
-      <div class="subtitle">最多显示 30 条</div>
+      <div class="panel-title">请求日志</div>
+      <div class="subtitle" id="logSummary">读取中</div>
+    </div>
+    <div class="log-toolbar">
+      <input id="logQuery" type="search" placeholder="搜索操作、详情或路径" aria-label="搜索请求日志">
+      <select id="logSource" aria-label="来源筛选">
+        <option value="">全部来源</option>
+        <option value="Nova 刮削">Nova 刮削</option>
+        <option value="管理页">管理页</option>
+        <option value="插件调用">插件调用</option>
+      </select>
+      <select id="logStatus" aria-label="状态筛选">
+        <option value="">全部状态</option>
+        <option value="ok">成功</option>
+        <option value="error">失败</option>
+        <option value="warning">未匹配 / 未识别</option>
+        <option value="hit">缓存命中</option>
+        <option value="miss">缓存未命中</option>
+        <option value="stale">旧缓存</option>
+        <option value="429">HTTP 429</option>
+        <option value="404">HTTP 404</option>
+      </select>
+      <select id="logLimit" aria-label="每页条数">
+        <option value="50">每页 50 条</option>
+        <option value="100" selected>每页 100 条</option>
+        <option value="200">每页 200 条</option>
+      </select>
+      <button id="clearLogs" type="button" class="danger">清空日志</button>
     </div>
     <div class="table-wrap" id="recentWrap">
       <div class="empty">读取中</div>
+    </div>
+    <div class="log-footer">
+      <div class="subtitle" id="logRange">-</div>
+      <div class="pager">
+        <button id="logPrev" type="button">上一页</button>
+        <span class="subtitle" id="logPage">第 1 页</span>
+        <button id="logNext" type="button">下一页</button>
+      </div>
     </div>
   </section>
 </main>
@@ -207,6 +257,10 @@ const doubanPage = `<!doctype html>
   const msg = $("message")
   let apiBase = ""
   let loading = false
+  let logLoading = false
+  let logOffset = 0
+  let logTotal = 0
+  let logRequestVersion = 0
 
   function fallbackAPIBase() {
     try {
@@ -264,12 +318,12 @@ const doubanPage = `<!doctype html>
     return item.outcome === "unmatched" || item.outcome === "unrecognized" || Number(item.status) === 404 ? "warning-text" : "error"
   }
 
-  function renderRecent(items) {
+  function renderRecent(items, total = 0) {
     if (!Array.isArray(items) || items.length === 0) {
       $("recentWrap").innerHTML = '<div class="empty">暂无请求</div>'
       return
     }
-    const rows = items.slice().reverse().map((item) => {
+    const rows = items.map((item) => {
       const cache = cacheLabel(item.cache)
       const statusClass = requestStatusClass(item)
       const error = item.error ? '<div class="' + requestErrorClass(item) + ' detail">' + escapeHTML(item.error) + '</div>' : ""
@@ -286,6 +340,57 @@ const doubanPage = `<!doctype html>
     $("recentWrap").innerHTML = '<table><thead><tr><th>时间</th><th>操作</th><th>详情</th><th>来源</th><th>状态</th><th>缓存</th><th>耗时</th></tr></thead><tbody>' + rows + '</tbody></table>'
   }
 
+  function logPageSize() {
+    return Number($("logLimit").value || 100)
+  }
+
+  async function loadLogs(resetOffset = false) {
+    if (logLoading) return
+    if (resetOffset) logOffset = 0
+    logLoading = true
+    const version = ++logRequestVersion
+    const currentPageSize = logPageSize()
+    $("logPrev").disabled = true
+    $("logNext").disabled = true
+    try {
+      const params = new URLSearchParams({
+        offset: String(logOffset),
+        limit: String(currentPageSize)
+      })
+      const query = $("logQuery").value.trim()
+      const source = $("logSource").value
+      const status = $("logStatus").value
+      if (query) params.set("q", query)
+      if (source) params.set("source", source)
+      if (status) params.set("status", status)
+      const response = await fetch("/api/douban-api/logs?" + params.toString(), { cache: "no-store" })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || ("HTTP " + response.status))
+      if (version !== logRequestVersion) return
+      const items = Array.isArray(data.items) ? data.items : []
+      logTotal = Number(data.total || 0)
+      const limit = Number(data.limit || currentPageSize)
+      if (logOffset >= logTotal && logTotal > 0) {
+        logOffset = Math.max(0, Math.floor((logTotal - 1) / limit) * limit)
+        return loadLogs(false)
+      }
+      renderRecent(items, logTotal)
+      const shownStart = logTotal ? logOffset + 1 : 0
+      const shownEnd = Math.min(logOffset + items.length, logTotal)
+      $("logSummary").textContent = "保留 " + number(data.capacity || 0) + " 条"
+      $("logRange").textContent = logTotal ? "当前第 " + number(shownStart) + "–" + number(shownEnd) + " 条，共 " + number(logTotal) + " 条" : "没有符合条件的记录"
+      $("logPage").textContent = "第 " + number(Math.floor(logOffset / limit) + 1) + " / " + number(Math.max(1, Math.ceil(logTotal / limit))) + " 页"
+      $("logPrev").disabled = logOffset <= 0
+      $("logNext").disabled = logOffset + items.length >= logTotal
+    } catch (error) {
+      if (version === logRequestVersion) {
+        $("recentWrap").innerHTML = '<div class="empty error">读取日志失败：' + escapeHTML(error.message) + '</div>'
+      }
+    } finally {
+      if (version === logRequestVersion) logLoading = false
+    }
+  }
+
   function requestAction(item) {
     if (item.action) return item.action
     const path = String(item.path || "")
@@ -299,13 +404,14 @@ const doubanPage = `<!doctype html>
     if (/^\/subject\/\d+/.test(path)) return "打开豆瓣详情页"
     if (path === "/image-proxy") return "代理海报图片"
     if (path === "/api/douban-api/health") return "健康检查"
+    if (path === "/api/douban-api/proxy/test") return "检测数据代理"
     return "调用插件接口"
   }
 
   function sourceLabel(item) {
     const path = String(item.path || "")
     const action = String(item.action || "")
-    if (path.startsWith("/api/douban-api/") || ["打开管理页", "读取管理页状态", "解除豆瓣冷却", "清空插件缓存"].includes(action)) return "管理页"
+    if (path.startsWith("/api/douban-api/") || ["打开管理页", "读取管理页状态", "查询请求日志", "清空请求日志", "解除豆瓣冷却", "清空插件缓存"].includes(action)) return "管理页"
     if (action === "元数据补全" || path.startsWith("/rexxar/") || path.startsWith("/j/") || path.startsWith("/subject") || path === "/image-proxy") return "Nova 刮削"
     return "插件调用"
   }
@@ -329,6 +435,7 @@ const doubanPage = `<!doctype html>
       const data = await response.json()
       const counters = data.counters || {}
       const cooldown = data.cooldown || {}
+      if (!logTotal) loadLogs()
       updateAPIBase(data)
       const badge = $("statusBadge")
       badge.className = "status " + (cooldown.active ? "bad" : "ok")
@@ -348,6 +455,15 @@ const doubanPage = `<!doctype html>
       $("version").textContent = "v" + (data.pluginVersion || "-")
       $("apiListen").textContent = "Nova 主入口"
       $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamNotFound) + " 未找到 / " + number(counters.upstreamFailed) + " 失败 / " + number(counters.upstreamRequests) + " 请求"
+      const proxy = data.doubanProxy || {}
+      $("proxyMode").textContent = proxy.modeLabel || proxy.mode || "-"
+      $("proxyNodes").textContent = Array.isArray(proxy.providers) && proxy.providers.length
+        ? proxy.providers.map((item) => {
+          if (item.bad) return (item.name || item.id) + "（暂跳）"
+          if (item.durationMs !== undefined) return (item.name || item.id) + " " + number(item.durationMs) + " ms"
+          return item.name || item.id
+        }).join(" · ")
+        : "-"
       $("cacheStats").textContent = number(hit) + " / " + number(miss) + " / " + number(stale)
       $("blockCount").textContent = number(cooldown.blockCount)
 
@@ -358,7 +474,6 @@ const doubanPage = `<!doctype html>
         $("cooldownTitle").textContent = "豆瓣上游可用"
         $("cooldownDetail").textContent = "没有生效中的冷却"
       }
-      renderRecent(data.recentRequests)
     } catch (error) {
       $("statusBadge").className = "status bad"
       $("statusBadge").textContent = "读取失败"
@@ -369,7 +484,7 @@ const doubanPage = `<!doctype html>
     }
   }
 
-  async function action(path, successText) {
+  async function action(path, successText, reload = true) {
     const buttons = document.querySelectorAll("button")
     buttons.forEach((button) => { button.disabled = true })
     setMessage("正在执行…")
@@ -381,15 +496,38 @@ const doubanPage = `<!doctype html>
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.error || ("HTTP " + response.status))
       setMessage(successText)
-      await load()
+      if (reload) await load()
+      return true
     } catch (error) {
       setMessage("操作失败：" + error.message, true)
+      return false
     } finally {
       buttons.forEach((button) => { button.disabled = false })
     }
   }
 
   $("unban").onclick = () => action("/api/douban-api/unban", "已解除冷却")
+  $("testProxy").onclick = async () => {
+    const button = $("testProxy")
+    button.disabled = true
+    setMessage("正在逐个检测数据代理节点…")
+    try {
+      const response = await fetch("/api/douban-api/proxy/test", { cache: "no-store" })
+      const data = await response.json().catch(() => ({}))
+      const attempts = Array.isArray(data.attempts) ? data.attempts : []
+      const result = attempts.map((item) => {
+        const label = item.providerName || item.provider || "节点"
+        return item.ok ? label + " " + number(item.durationMs) + " ms" : label + "：" + (item.reason || "不可用")
+      }).join("；")
+      if (!response.ok || !data.ok) throw new Error((data.error || "所有节点不可用") + (result ? "；" + result : ""))
+      setMessage("检测成功：" + (data.providerName || data.provider || "-") + " " + number(data.durationMs) + " ms")
+      await load()
+    } catch (error) {
+      setMessage("检测失败：" + error.message, true)
+    } finally {
+      button.disabled = false
+    }
+  }
   updateAPIBase({})
   $("copyApiBase").onclick = async () => {
     const button = $("copyApiBase")
@@ -405,6 +543,27 @@ const doubanPage = `<!doctype html>
   }
   $("clearCache").onclick = () => {
     if (confirm("确定清空豆瓣API 的全部持久化缓存？")) action("/api/douban-api/cache/clear", "缓存已清空")
+  }
+  $("clearLogs").onclick = () => {
+    if (confirm("确定清空全部请求日志？此操作无法撤销。")) action("/api/douban-api/logs/clear", "请求日志已清空", false).then((ok) => {
+      if (ok) loadLogs(true)
+    })
+  }
+  let logSearchTimer = 0
+  $("logQuery").oninput = () => {
+    clearTimeout(logSearchTimer)
+    logSearchTimer = setTimeout(() => loadLogs(true), 250)
+  }
+  $("logSource").onchange = () => loadLogs(true)
+  $("logStatus").onchange = () => loadLogs(true)
+  $("logLimit").onchange = () => loadLogs(true)
+  $("logPrev").onclick = () => {
+    logOffset = Math.max(0, logOffset - logPageSize())
+    loadLogs()
+  }
+  $("logNext").onclick = () => {
+    logOffset += logPageSize()
+    loadLogs()
   }
   $("refresh").onclick = load
   load()
