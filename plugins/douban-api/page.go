@@ -357,7 +357,7 @@ const doubanPage = `<!doctype html>
       $("metadataCalls").textContent = "调用 " + number(counters.metadataCalls)
       $("version").textContent = "v" + (data.pluginVersion || "-")
       $("apiListen").textContent = "Nova 主入口"
-      $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamNotFound) + " 未找到 / " + number(counters.upstreamFailed) + " 真实失败 / " + number(counters.upstreamRequests) + " 请求"
+      $("upstreamStats").textContent = number(counters.upstreamOk) + " 成功 / " + number(counters.upstreamNotFound) + " 未找到 / " + number(counters.upstreamFailed) + " 失败 / " + number(counters.upstreamRequests) + " 请求"
       $("cacheStats").textContent = number(hit) + " / " + number(miss) + " / " + number(stale)
       $("blockCount").textContent = number(cooldown.blockCount)
 

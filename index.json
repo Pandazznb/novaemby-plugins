@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.13",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.13/douban-api-0.1.13.zip",
+          "sha256": "04c15a65c8039d1cd2ca1dc49fcd2e878b9789129dd1806956b97057a342958f",
+          "size": 5646395,
+          "changelog": "豆瓣请求统计中的“真实失败”简化为“失败”，计数口径不变：HTTP 404 仍单独计入“未找到”，403、429、5xx、网络错误和超时等仍计入“失败”。",
+          "releasedAt": 1797225576
+        },
+        {
           "version": "0.1.12",
           "protocol": 1,
           "minServerVersion": "0.17.89",

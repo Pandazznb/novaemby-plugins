@@ -20,7 +20,7 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 		"number(counters.upstreamOk)",
 		"number(counters.upstreamNotFound)",
 		"未找到",
-		"真实失败",
+		"失败",
 	} {
 		if !strings.Contains(doubanPage, want) {
 			t.Fatalf("doubanPage does not contain %q", want)
@@ -34,6 +34,9 @@ func TestDoubanPageShowsScraperAPIInstruction(t *testing.T) {
 	}
 	if strings.Contains(doubanPage, `id="metadataResults"`) {
 		t.Fatal("doubanPage must not show the duplicated metadata result summary")
+	}
+	if strings.Contains(doubanPage, "真实失败") {
+		t.Fatal("doubanPage must use the concise failure label")
 	}
 	if strings.Contains(doubanPage, "escapeHTML(item.source") {
 		t.Fatal("request log must not render the stored source verbatim")
