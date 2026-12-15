@@ -182,6 +182,17 @@ func TestMetadataClassifiesOutcomes(t *testing.T) {
 			if len(snapshot.RecentRequests) != 1 || snapshot.RecentRequests[0].Outcome != string(test.want) {
 				t.Fatalf("recent requests = %#v", snapshot.RecentRequests)
 			}
+			entry := snapshot.RecentRequests[0]
+			wantProvider := string(providerDirect)
+			wantProviderName := providerLabel(providerDirect)
+			if test.want == metadataUnrecognized {
+				wantProvider = ""
+				wantProviderName = ""
+			}
+			if entry.Provider != wantProvider || entry.ProviderName != wantProviderName {
+				t.Fatalf("provider = %q (%q), want %q (%q)",
+					entry.Provider, entry.ProviderName, wantProvider, wantProviderName)
+			}
 		})
 	}
 }

@@ -59,10 +59,12 @@ func newHTTPError(status int, message string) *httpError {
 }
 
 type fetchResult struct {
-	body        []byte
-	contentType string
-	finalURL    string
-	err         error
+	body         []byte
+	contentType  string
+	finalURL     string
+	err          error
+	provider     string
+	providerName string
 }
 
 type inflightCall struct {
@@ -121,6 +123,7 @@ func (c *upstreamClient) fetch(ctx context.Context, target, accept string) (fetc
 		case <-ctx.Done():
 			return fetchResult{}, ctx.Err()
 		case <-existing.done:
+			syncRequestTraceProvider(ctx, existing.result.provider, existing.result.providerName)
 			return existing.result, existing.result.err
 		}
 	}
@@ -129,6 +132,7 @@ func (c *upstreamClient) fetch(ctx context.Context, target, accept string) (fetc
 	c.inflightMu.Unlock()
 
 	call.result = c.fetchOwner(ctx, cfg, state, target, accept)
+	syncRequestTraceProvider(ctx, call.result.provider, call.result.providerName)
 	c.rememberNegative(target, accept, call.result.err)
 	c.inflightMu.Lock()
 	delete(c.inflight, keyText)
@@ -158,22 +162,35 @@ func (c *upstreamClient) fetchOwner(ctx context.Context, cfg settings, state *st
 	}
 	needsJSON := strings.Contains(strings.ToLower(accept), "application/json")
 	var lastErr error
+	var lastProvider doubanProvider
 	for index, provider := range providers {
+		lastProvider = provider
+		setRequestTraceProvider(ctx, provider, "")
 		hasFallback := index < len(providers)-1
 		providerCtx, cancel := c.providerContext(ctx, cfg, provider, hasFallback)
 		result, err := c.fetchProvider(providerCtx, cfg, state, provider, target, accept, needsJSON)
 		cancel()
 		if err == nil {
 			c.recordProviderSuccess(provider, result.duration)
+			result.fetchResult.provider = string(provider)
+			result.fetchResult.providerName = providerLabel(provider)
 			return result.fetchResult
 		}
 		lastErr = err
 		if isUpstreamNotFound(err) {
-			return fetchResult{err: err}
+			return fetchResult{
+				err:          err,
+				provider:     string(provider),
+				providerName: providerLabel(provider),
+			}
 		}
 		c.recordProviderFailure(provider, providerFailureReason(err))
 		if !shouldSwitchProvider(err) {
-			return fetchResult{err: err}
+			return fetchResult{
+				err:          err,
+				provider:     string(provider),
+				providerName: providerLabel(provider),
+			}
 		}
 	}
 	if lastErr == nil {
@@ -186,7 +203,11 @@ func (c *upstreamClient) fetchOwner(ctx context.Context, cfg settings, state *st
 	} else if isProviderForbiddenError(lastErr) {
 		c.app.stateBlock("所有数据代理节点均返回 HTTP 403", forbiddenCooldown)
 	}
-	return fetchResult{err: lastErr}
+	return fetchResult{
+		err:          lastErr,
+		provider:     string(lastProvider),
+		providerName: providerLabel(lastProvider),
+	}
 }
 
 type providerFetchResult struct {

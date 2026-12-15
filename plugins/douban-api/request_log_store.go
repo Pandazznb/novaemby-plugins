@@ -293,7 +293,15 @@ func filterRequests(entries []recentRequest, filter requestLogFilter) ([]recentR
 		if status != "" && !matchesStatus(entry, status) {
 			continue
 		}
-		if query != "" && !strings.Contains(strings.ToLower(entry.Action+" "+entry.Detail+" "+entry.Path+" "+entry.Error), query) {
+		searchable := strings.Join([]string{
+			entry.Action,
+			entry.Detail,
+			entry.Path,
+			entry.Error,
+			entry.Provider,
+			entry.ProviderName,
+		}, " ")
+		if query != "" && !strings.Contains(strings.ToLower(searchable), query) {
 			continue
 		}
 		if matched >= filter.Offset && len(items) < filter.Limit {

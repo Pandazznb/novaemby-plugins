@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.25",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.25/douban-api-0.1.25.zip",
+          "sha256": "5c1627a3f9ff72f77ed5771b57816e24f784f489554016aef690bc0560da7858",
+          "size": 5828044,
+          "changelog": "请求日志新增“代理节点”列，记录实际成功的节点或最后一次尝试的节点；支持按节点 ID 和中文名称搜索；自动切换、并发合并请求以及缓存命中、冷却、负缓存等场景均会正确记录或留空，并兼容旧日志。",
+          "releasedAt": 1797342672
+        },
+        {
           "version": "0.1.24",
           "protocol": 1,
           "minServerVersion": "0.17.89",

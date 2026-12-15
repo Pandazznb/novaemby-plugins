@@ -101,13 +101,14 @@ const doubanPage = `<!doctype html>
   .proxy-reason { grid-column: 1 / -1; color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
   .proxy-empty { padding: 20px 16px; color: var(--muted); text-align: center; }
   .table-wrap { overflow: auto; }
-  table { width: 100%; border-collapse: collapse; min-width: 960px; }
+  table { width: 100%; border-collapse: collapse; min-width: 1080px; }
   th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
   th { color: var(--muted); font-size: 12px; font-weight: 600; background: var(--soft); }
   tbody tr:last-child td { border-bottom: 0; }
   td.action { font-weight: 600; }
   td.detail { white-space: normal; min-width: 210px; max-width: 340px; }
   td.source { white-space: normal; min-width: 150px; max-width: 240px; color: var(--muted); }
+  td.provider { white-space: normal; min-width: 150px; max-width: 240px; color: var(--muted); }
   .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
   .error { color: var(--red); }
   .warning-text { color: var(--amber); }
@@ -252,7 +253,7 @@ const doubanPage = `<!doctype html>
       <div class="subtitle" id="logSummary">读取中</div>
     </div>
     <div class="log-toolbar">
-      <input id="logQuery" type="search" placeholder="搜索操作、详情或路径" aria-label="搜索请求日志">
+      <input id="logQuery" type="search" placeholder="搜索操作、详情、路径或节点" aria-label="搜索请求日志">
       <select id="logSource" aria-label="来源筛选">
         <option value="">全部来源</option>
         <option value="Nova 刮削">Nova 刮削</option>
@@ -373,12 +374,13 @@ const doubanPage = `<!doctype html>
         '<td class="action">' + escapeHTML(requestAction(item)) + '</td>' +
         '<td class="detail code">' + escapeHTML(item.detail || item.path || "-") + '</td>' +
         '<td class="source">' + escapeHTML(sourceLabel(item)) + '</td>' +
+        '<td class="provider">' + escapeHTML(item.providerName || item.provider || "-") + '</td>' +
         '<td class="' + statusClass + '">' + escapeHTML(requestStatus(item)) + error + '</td>' +
         '<td>' + escapeHTML(cache) + '</td>' +
         '<td>' + number(item.durationMs) + ' ms</td>' +
       '</tr>'
     }).join("")
-    $("recentWrap").innerHTML = '<table><thead><tr><th>时间</th><th>操作</th><th>详情</th><th>来源</th><th>状态</th><th>缓存</th><th>耗时</th></tr></thead><tbody>' + rows + '</tbody></table>'
+    $("recentWrap").innerHTML = '<table><thead><tr><th>时间</th><th>操作</th><th>详情</th><th>来源</th><th>代理节点</th><th>状态</th><th>缓存</th><th>耗时</th></tr></thead><tbody>' + rows + '</tbody></table>'
   }
 
   function logPageSize() {

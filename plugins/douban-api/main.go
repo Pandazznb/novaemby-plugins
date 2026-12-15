@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	pluginVersion         = "0.1.24"
+	pluginVersion         = "0.1.25"
 	pluginMemorySoftLimit = 192 << 20
 )
 

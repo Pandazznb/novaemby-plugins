@@ -39,15 +39,25 @@ func (a *application) metadata(h *sdk.Host, r *sdk.MetadataRequest) (out *sdk.Me
 	state.addCounter(func(s *counters) { s.MetadataCalls++ })
 	outcome := metadataUnrecognized
 	detailErr := ""
+	ctx, trace := withRequestTrace(r.Context)
 	defer func() {
 		status := metadataStatus(outcome)
 		if outcome == metadataFailed {
 			status = metadataFailureStatus(resultErr)
 		}
-		state.recordMetadata(metadataDetail(r), outcome, status, time.Since(started), metadataLogMessage(outcome, detailErr))
+		provider, providerName := trace.providerInfo()
+		state.recordMetadataWithProvider(
+			metadataDetail(r),
+			outcome,
+			status,
+			time.Since(started),
+			metadataLogMessage(outcome, detailErr),
+			provider,
+			providerName,
+		)
 	}()
 
-	data, resolvedOutcome, err := a.resolveMetadata(r.Context, r)
+	data, resolvedOutcome, err := a.resolveMetadata(ctx, r)
 	outcome = resolvedOutcome
 	if err != nil {
 		detailErr = err.Error()

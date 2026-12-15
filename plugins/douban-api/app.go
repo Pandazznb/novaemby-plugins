@@ -222,6 +222,8 @@ func (a *application) apiState() (int, bool, string) {
 func (a *application) wrap(fn func(*sdk.Request) *sdk.Response) sdk.HandlerFunc {
 	return func(_ *sdk.Host, r *sdk.Request) *sdk.Response {
 		started := time.Now()
+		ctx, trace := withRequestTrace(r.Context)
+		r.Context = ctx
 		resp := fn(r)
 		if resp == nil {
 			resp = sdk.Status(http.StatusNoContent)
@@ -243,6 +245,10 @@ func (a *application) wrap(fn func(*sdk.Request) *sdk.Response) sdk.HandlerFunc 
 		skipRequestLog := loggedPath == "/api/douban-api/page" || loggedPath == "/api/douban-api/status" ||
 			loggedPath == "/api/douban-api/logs"
 		if _, _, _, state, _ := a.runtime(); state != nil && !skipRequestLog {
+			provider, providerName := trace.providerInfo()
+			info := describeRequest(r)
+			info.Provider = provider
+			info.ProviderName = providerName
 			state.recordRequest(
 				r.Method,
 				r.Path,
@@ -250,7 +256,7 @@ func (a *application) wrap(fn func(*sdk.Request) *sdk.Response) sdk.HandlerFunc 
 				time.Since(started),
 				cacheState,
 				errText,
-				describeRequest(r),
+				info,
 				shouldShowInRecent(r.Method, r.Path),
 			)
 		}

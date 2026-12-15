@@ -111,6 +111,79 @@ func TestRequestLogQueryFiltersAndPagesNewestFirst(t *testing.T) {
 	}
 }
 
+func TestRequestLogQuerySearchesProviderIDAndName(t *testing.T) {
+	store, err := openRequestLog(filepath.Join(t.TempDir(), "request-logs.jsonl"), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []recentRequest{
+		{
+			At: 1, Action: "搜索豆瓣", Source: "Nova 刮削",
+			Provider: string(providerCmliussssAli), ProviderName: providerLabel(providerCmliussssAli),
+			Status: 200,
+		},
+		{
+			At: 2, Action: "获取电影详情", Source: "Nova 刮削",
+			Provider: string(providerDirect), ProviderName: providerLabel(providerDirect),
+			Status: 200,
+		},
+	}
+	for _, entry := range entries {
+		if err := store.append(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, query := range []string{string(providerCmliussssAli), "阿里云"} {
+		page, err := store.query(requestLogFilter{Query: query, Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != 1 || page.Items[0].At != 1 ||
+			page.Items[0].Provider != string(providerCmliussssAli) {
+			t.Fatalf("provider query %q = %#v", query, page)
+		}
+	}
+	page, err := store.query(requestLogFilter{Query: "直连", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || page.Items[0].At != 2 {
+		t.Fatalf("provider name query = %#v", page)
+	}
+}
+
+func TestRequestLogLoadsLegacyEntriesWithoutProvider(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "request-logs.jsonl")
+	body := `{"at":1,"action":"旧请求","source":"Nova 刮削","method":"GET","path":"/old","status":200}
+{"at":2,"action":"搜索豆瓣","source":"Nova 刮削","provider":"cmliussss-cdn-tencent","providerName":"豆瓣 CDN By CMLiussss（腾讯云）","method":"GET","path":"/new","status":200}
+`
+	if err := os.WriteFile(logPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openRequestLog(logPath, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.query(requestLogFilter{Query: "旧请求", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || page.Items[0].Provider != "" || page.Items[0].ProviderName != "" {
+		t.Fatalf("legacy entry = %#v", page)
+	}
+	page, err = store.query(requestLogFilter{Query: "腾讯云", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || page.Items[0].Provider != string(providerCmliussssTencent) {
+		t.Fatalf("new entry = %#v", page)
+	}
+}
+
 func TestRequestLogCorruptLineAndCapacityTrim(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "request-logs.jsonl")

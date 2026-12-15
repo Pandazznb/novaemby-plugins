@@ -35,23 +35,27 @@ type legacyUpstreamCounters struct {
 }
 
 type recentRequest struct {
-	At         int64  `json:"at"`
-	Action     string `json:"action,omitempty"`
-	Detail     string `json:"detail,omitempty"`
-	Source     string `json:"source,omitempty"`
-	Method     string `json:"method"`
-	Path       string `json:"path"`
-	Status     int    `json:"status"`
-	DurationMS int64  `json:"durationMs"`
-	Cache      string `json:"cache,omitempty"`
-	Outcome    string `json:"outcome,omitempty"`
-	Error      string `json:"error,omitempty"`
+	At           int64  `json:"at"`
+	Action       string `json:"action,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	Source       string `json:"source,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	ProviderName string `json:"providerName,omitempty"`
+	Method       string `json:"method"`
+	Path         string `json:"path"`
+	Status       int    `json:"status"`
+	DurationMS   int64  `json:"durationMs"`
+	Cache        string `json:"cache,omitempty"`
+	Outcome      string `json:"outcome,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 type requestLog struct {
-	Action string
-	Detail string
-	Source string
+	Action       string
+	Detail       string
+	Source       string
+	Provider     string
+	ProviderName string
 }
 
 type persistedState struct {
@@ -194,16 +198,18 @@ func (s *stateStore) recordRequest(method, path string, status int, duration tim
 	s.mu.Lock()
 	s.data.Counters.HTTPRequests++
 	entry := recentRequest{
-		At:         time.Now().UnixMilli(),
-		Action:     info.Action,
-		Detail:     info.Detail,
-		Source:     info.Source,
-		Method:     method,
-		Path:       path,
-		Status:     status,
-		DurationMS: duration.Milliseconds(),
-		Cache:      cache,
-		Error:      errText,
+		At:           time.Now().UnixMilli(),
+		Action:       info.Action,
+		Detail:       info.Detail,
+		Source:       info.Source,
+		Provider:     info.Provider,
+		ProviderName: info.ProviderName,
+		Method:       method,
+		Path:         path,
+		Status:       status,
+		DurationMS:   duration.Milliseconds(),
+		Cache:        cache,
+		Error:        errText,
 	}
 	s.appendLogLocked(entry)
 	if keepRecent {
@@ -214,6 +220,10 @@ func (s *stateStore) recordRequest(method, path string, status int, duration tim
 }
 
 func (s *stateStore) recordMetadata(detail string, outcome metadataOutcome, status int, duration time.Duration, errText string) {
+	s.recordMetadataWithProvider(detail, outcome, status, duration, errText, "", "")
+}
+
+func (s *stateStore) recordMetadataWithProvider(detail string, outcome metadataOutcome, status int, duration time.Duration, errText, provider, providerName string) {
 	s.mu.Lock()
 	switch outcome {
 	case metadataFound:
@@ -227,16 +237,18 @@ func (s *stateStore) recordMetadata(detail string, outcome metadataOutcome, stat
 		s.data.Counters.MetadataErrors++
 	}
 	entry := recentRequest{
-		At:         time.Now().UnixMilli(),
-		Action:     "元数据补全",
-		Detail:     detail,
-		Source:     "Nova 刮削",
-		Method:     "META",
-		Path:       "metadata",
-		Status:     status,
-		DurationMS: duration.Milliseconds(),
-		Outcome:    string(outcome),
-		Error:      errText,
+		At:           time.Now().UnixMilli(),
+		Action:       "元数据补全",
+		Detail:       detail,
+		Source:       "Nova 刮削",
+		Provider:     provider,
+		ProviderName: providerName,
+		Method:       "META",
+		Path:         "metadata",
+		Status:       status,
+		DurationMS:   duration.Milliseconds(),
+		Outcome:      string(outcome),
+		Error:        errText,
 	}
 	s.appendLogLocked(entry)
 	s.appendRecentLocked(entry)
