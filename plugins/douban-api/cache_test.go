@@ -192,6 +192,55 @@ func TestForbiddenRetryCountsEachAttempt(t *testing.T) {
 	}
 }
 
+func TestNeedPermissionForbiddenDoesNotCooldownAndCaches(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"request":"GET /v2/movie/37164747","msg":"need_permission","code":1000,"localized_message":""}`))
+	}))
+	defer server.Close()
+	app := newTestApplication(t, server.URL)
+	app.client = server.Client()
+	app.settings.doubanProxyMode = providerDirect
+
+	target := server.URL + "/rexxar/api/v2/movie/37164747"
+	_, err := app.upstream.fetch(context.Background(), target, "application/json")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusNotFound {
+		t.Fatalf("need_permission should map to 404, got %#v", err)
+	}
+	if until, reason, _ := app.state.cooldown(); !until.IsZero() {
+		t.Fatalf("need_permission must not start cooldown, got %q until %v", reason, until)
+	}
+	if snapshot := app.state.snapshot(); snapshot.Counters.UpstreamNotFound != 1 ||
+		snapshot.Counters.UpstreamFailed != 0 {
+		t.Fatalf("need_permission should count as not-found: %#v", snapshot.Counters)
+	}
+
+	// 第二次同一请求应命中负缓存，不再打到上游。
+	_, err = app.upstream.fetch(context.Background(), target, "application/json")
+	if !errors.As(err, &he) || he.status != http.StatusNotFound {
+		t.Fatalf("cached need_permission should still map to 404, got %#v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("negative cache should prevent a second upstream call, calls = %d", calls.Load())
+	}
+}
+
+func TestNeedPermissionMapsToMetadataUnmatched(t *testing.T) {
+	var he httpError
+	he.status = http.StatusNotFound
+	he.needPermission = true
+	if outcome := metadataOutcomeForError(&he); outcome != metadataUnmatched {
+		t.Fatalf("outcome = %q, want %q", outcome, metadataUnmatched)
+	}
+}
+
 func TestNotFoundIsNotCountedAsRealFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)

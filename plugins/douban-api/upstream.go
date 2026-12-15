@@ -19,10 +19,37 @@ const maxUpstreamBody = 12 << 20
 
 var verificationPattern = regexp.MustCompile(`检测到有异常请求|请输入验证码|访问豆瓣的请求存在异常`)
 
+// isNeedPermissionBody 判断 403 响应是否为“单个条目需要权限”。豆瓣对部分受限
+// 条目返回 {"msg":"need_permission","code":1000}，这与节点风控无关，不应熔断。
+func isNeedPermissionBody(body []byte) bool {
+	if len(body) == 0 || len(body) > 4096 {
+		return false
+	}
+	payload, err := parseJSONBody(body)
+	if err != nil {
+		return false
+	}
+	obj, ok := payload.(map[string]any)
+	if !ok {
+		return false
+	}
+	if msg, _ := obj["msg"].(string); strings.EqualFold(strings.TrimSpace(msg), "need_permission") {
+		return true
+	}
+	if code, ok := obj["code"].(float64); ok && int(code) == 1000 {
+		if msg, _ := obj["msg"].(string); strings.TrimSpace(msg) != "" {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
 type httpError struct {
-	status     int
-	message    string
-	retryAfter time.Duration
+	status         int
+	message        string
+	retryAfter     time.Duration
+	needPermission bool
 }
 
 func (e *httpError) Error() string { return e.message }
@@ -52,6 +79,17 @@ type upstreamClient struct {
 
 	inflightMu sync.Mutex
 	inflight   map[string]*inflightCall
+
+	negMu    sync.Mutex
+	negCache map[string]negativeEntry
+}
+
+// negativeEntry 缓存“条目本身受限/不存在”这类与节点无关的结果，避免对同一个
+// 坏条目反复发起上游请求（例如豆瓣 need_permission 403）。
+type negativeEntry struct {
+	expiresAt time.Time
+	status    int
+	message   string
 }
 
 func (c *upstreamClient) fetch(ctx context.Context, target, accept string) (fetchResult, error) {
@@ -59,6 +97,9 @@ func (c *upstreamClient) fetch(ctx context.Context, target, accept string) (fetc
 	// 自定义上游通常已是兼容反代，不应再改写它的主机名。
 	if cfg.doubanProxyMode == providerAuto && !isDoubanSource(cfg.upstreamBase) {
 		cfg.doubanProxyMode = providerDirect
+	}
+	if err := c.negativeLookup(target, accept); err != nil {
+		return fetchResult{}, err
 	}
 	if until, reason, _ := state.cooldown(); !until.IsZero() {
 		return fetchResult{}, &httpError{
@@ -88,6 +129,7 @@ func (c *upstreamClient) fetch(ctx context.Context, target, accept string) (fetc
 	c.inflightMu.Unlock()
 
 	call.result = c.fetchOwner(ctx, cfg, state, target, accept)
+	c.rememberNegative(target, accept, call.result.err)
 	c.inflightMu.Lock()
 	delete(c.inflight, keyText)
 	close(call.done)
@@ -268,6 +310,44 @@ func providerFailureReason(err error) string {
 	return err.Error()
 }
 
+const negativeCacheTTL = 10 * time.Minute
+
+func negativeKey(target, accept string) string {
+	sum := sha256.Sum256([]byte(target + "|" + accept))
+	return hex.EncodeToString(sum[:])
+}
+
+func (c *upstreamClient) negativeLookup(target, accept string) error {
+	c.negMu.Lock()
+	defer c.negMu.Unlock()
+	entry, ok := c.negCache[negativeKey(target, accept)]
+	if !ok {
+		return nil
+	}
+	if time.Now().After(entry.expiresAt) {
+		delete(c.negCache, negativeKey(target, accept))
+		return nil
+	}
+	return newHTTPError(entry.status, entry.message)
+}
+
+func (c *upstreamClient) rememberNegative(target, accept string, err error) {
+	var he *httpError
+	if !errors.As(err, &he) || !he.needPermission {
+		return
+	}
+	c.negMu.Lock()
+	defer c.negMu.Unlock()
+	if c.negCache == nil {
+		c.negCache = map[string]negativeEntry{}
+	}
+	c.negCache[negativeKey(target, accept)] = negativeEntry{
+		expiresAt: time.Now().Add(negativeCacheTTL),
+		status:    he.status,
+		message:   he.message,
+	}
+}
+
 func shouldSwitchProvider(err error) bool {
 	if err == nil || isUpstreamNotFound(err) || errors.Is(err, context.Canceled) {
 		return false
@@ -357,6 +437,15 @@ func (c *upstreamClient) fetchOnce(ctx context.Context, cfg settings, target, ac
 		}
 	}
 	if resp.StatusCode == http.StatusForbidden {
+		if isNeedPermissionBody(body) {
+			// 这是单个豆瓣条目自身要求权限（如 msg=need_permission），与节点
+			// 风控无关：不触发全局 403 冷却，当作“未匹配”处理，并做短期负缓存。
+			return fetchResult{}, false, &httpError{
+				status:         http.StatusNotFound,
+				message:        "豆瓣条目需要权限",
+				needPermission: true,
+			}
+		}
 		return fetchResult{}, true, newHTTPError(http.StatusForbidden, "豆瓣返回 HTTP 403")
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {

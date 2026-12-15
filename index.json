@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.22",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.22/douban-api-0.1.22.zip",
+          "sha256": "8bf92d8716dcaa1fa4bdd97e5e14aa1358c7fd2bd121c66203069039cf4ab36b",
+          "size": 5741032,
+          "changelog": "修复豆瓣单条目 need_permission(403) 被误判为上游风控并触发 10 分钟全局冷却的问题。此类受限条目现按未匹配处理（返回 404），不再熔断，并加入 10 分钟负缓存避免反复重打同一坏条目；真正的风控 403 仍照常冷却。",
+          "releasedAt": 1797309879
+        },
+        {
           "version": "0.1.21",
           "protocol": 1,
           "minServerVersion": "0.17.89",
