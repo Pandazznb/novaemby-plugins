@@ -9,13 +9,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
-	recentRequestLimit = 50
-	requestLogCapacity = 5000
-	defaultLogPageSize = 50
-	maxLogPageSize     = 200
+	recentRequestLimit   = 50
+	requestLogCapacity   = 5000
+	defaultLogPageSize   = 50
+	maxLogPageSize       = 200
+	requestLogFlushDelay = 5 * time.Second
 )
 
 type requestLogFilter struct {
@@ -36,17 +38,23 @@ type requestLogPage struct {
 }
 
 type requestLogStore struct {
-	mu       sync.RWMutex
-	path     string
-	capacity int
-	entries  []recentRequest
+	mu         sync.RWMutex
+	path       string
+	capacity   int
+	entries    []recentRequest
+	pending    [][]byte
+	timer      *time.Timer
+	closed     bool
+	closeOnce  sync.Once
+	flushDelay time.Duration
 }
 
 func openRequestLog(path string, capacity int) (*requestLogStore, error) {
 	store := &requestLogStore{
-		path:     path,
-		capacity: max(1, capacity),
-		entries:  []recentRequest{},
+		path:       path,
+		capacity:   max(1, capacity),
+		entries:    []recentRequest{},
+		flushDelay: requestLogFlushDelay,
 	}
 	if err := store.reload(); err != nil {
 		return nil, err
@@ -111,27 +119,18 @@ func (s *requestLogStore) append(entry recentRequest) error {
 	line = append(line, '\n')
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err = f.Write(line); err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
+	s.pending = append(s.pending, line)
 	s.entries = append(s.entries, entry)
 	if len(s.entries) <= s.capacity {
+		s.scheduleFlushLocked()
 		return nil
 	}
 	s.entries = compactRequestLogCapacity(s.entries)
+	s.pending = nil
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
 	return s.rewriteLocked()
 }
 
@@ -165,6 +164,91 @@ func (s *requestLogStore) rewriteLockedWith(entries []recentRequest) error {
 	return writeFileAtomic(s.path, []byte(builder.String()), 0o644)
 }
 
+func (s *requestLogStore) flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if len(s.pending) == 0 {
+		return nil
+	}
+	err := s.flushPendingLocked()
+	if err != nil && !s.closed {
+		s.scheduleFlushLocked()
+	}
+	return err
+}
+
+func (s *requestLogStore) flushPendingLocked() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	info, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return statErr
+	}
+	startSize := info.Size()
+	for _, line := range s.pending {
+		if _, err = f.Write(line); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		if rollbackErr := truncateFile(s.path, startSize); rollbackErr != nil {
+			return errors.Join(err, fmt.Errorf("回滚部分请求日志失败: %w", rollbackErr))
+		}
+		return err
+	}
+	s.pending = nil
+	return nil
+}
+
+func truncateFile(path string, size int64) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if err := f.Truncate(size); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func (s *requestLogStore) scheduleFlushLocked() {
+	if s.closed {
+		return
+	}
+	delay := s.flushDelay
+	if delay <= 0 {
+		delay = requestLogFlushDelay
+	}
+	if s.timer == nil {
+		s.timer = time.AfterFunc(delay, func() {
+			_ = s.flush()
+		})
+		return
+	}
+	s.timer.Reset(delay)
+}
+
 func (s *requestLogStore) after(at int64) []recentRequest {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -183,10 +267,9 @@ func requestLogKey(entry recentRequest) string {
 
 func (s *requestLogStore) query(filter requestLogFilter) (requestLogPage, error) {
 	s.mu.RLock()
-	entries := append([]recentRequest(nil), s.entries...)
+	items, total := filterRequests(s.entries, filter)
 	capacity := s.capacity
 	s.mu.RUnlock()
-	items, total := filterRequests(entries, filter)
 	return requestLogPage{
 		Items:    items,
 		Total:    total,
@@ -200,7 +283,8 @@ func filterRequests(entries []recentRequest, filter requestLogFilter) ([]recentR
 	query := strings.ToLower(strings.TrimSpace(filter.Query))
 	source := strings.TrimSpace(filter.Source)
 	status := strings.ToLower(strings.TrimSpace(filter.Status))
-	matches := make([]recentRequest, 0)
+	items := make([]recentRequest, 0, min(max(filter.Limit, 0), len(entries)))
+	matched := 0
 	for index := len(entries) - 1; index >= 0; index-- {
 		entry := entries[index]
 		if source != "" && entry.Source != source {
@@ -212,12 +296,12 @@ func filterRequests(entries []recentRequest, filter requestLogFilter) ([]recentR
 		if query != "" && !strings.Contains(strings.ToLower(entry.Action+" "+entry.Detail+" "+entry.Path+" "+entry.Error), query) {
 			continue
 		}
-		matches = append(matches, entry)
+		if matched >= filter.Offset && len(items) < filter.Limit {
+			items = append(items, entry)
+		}
+		matched++
 	}
-	total := len(matches)
-	start := min(filter.Offset, total)
-	end := min(start+filter.Limit, total)
-	return append([]recentRequest{}, matches[start:end]...), total
+	return items, matched
 }
 
 func matchesStatus(entry recentRequest, status string) bool {
@@ -267,6 +351,11 @@ func (s *requestLogStore) loadedEntries() int {
 func (s *requestLogStore) clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.pending = nil
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
 	err := os.Remove(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
@@ -278,5 +367,12 @@ func (s *requestLogStore) clear() error {
 }
 
 func (s *requestLogStore) close() error {
-	return nil
+	var err error
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
+		err = s.flush()
+	})
+	return err
 }

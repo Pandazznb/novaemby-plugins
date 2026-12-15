@@ -86,8 +86,9 @@ func TestManifestVersionMatchesRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	var manifest struct {
-		Version string `json:"version"`
-		Config  []struct {
+		Version       string `json:"version"`
+		MemoryLimitMb int    `json:"memoryLimitMb"`
+		Config        []struct {
 			Key     string `json:"key"`
 			Type    string `json:"type"`
 			Options []struct {
@@ -100,6 +101,12 @@ func TestManifestVersionMatchesRuntime(t *testing.T) {
 	}
 	if manifest.Version != pluginVersion {
 		t.Fatalf("manifest version = %q, runtime version = %q", manifest.Version, pluginVersion)
+	}
+	if manifest.MemoryLimitMb != 256 {
+		t.Fatalf("manifest memoryLimitMb = %d, want 256", manifest.MemoryLimitMb)
+	}
+	if pluginMemorySoftLimit >= manifest.MemoryLimitMb<<20 {
+		t.Fatalf("plugin memory soft limit = %d, hard limit = %d", pluginMemorySoftLimit, manifest.MemoryLimitMb<<20)
 	}
 	var proxyFieldFound bool
 	for _, field := range manifest.Config {

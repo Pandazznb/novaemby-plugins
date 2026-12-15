@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -56,6 +59,9 @@ func TestCachedResourceUsesFreshCache(t *testing.T) {
 	if first.state != "miss" || second.state != "hit" || calls.Load() != 1 {
 		t.Fatalf("states=%s/%s calls=%d", first.state, second.state, calls.Load())
 	}
+	if err := app.cache.flush(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCachedResourceFallsBackDuringCooldown(t *testing.T) {
@@ -74,6 +80,247 @@ func TestCachedResourceFallsBackDuringCooldown(t *testing.T) {
 	}
 	if result.state != "stale" || result.entry.Body != `{"cached":true}` {
 		t.Fatalf("unexpected result: %#v", result)
+	}
+	if err := app.cache.flush(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCacheRoundTripUsesStreamingFileFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := cacheEntry{
+		Body:        `{"title":"测试"}`,
+		ContentType: "application/json",
+		SubjectType: "movie",
+	}
+	if err := cache.set("detail", entry, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(body) || !strings.Contains(string(body), `"version":2`) ||
+		!strings.Contains(string(body), `"bodyGzip"`) ||
+		strings.Contains(string(body), `"body":`) {
+		t.Fatalf("unexpected cache file: %s", body)
+	}
+
+	reopened, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reopened.get("detail")
+	if !ok || got.Body != entry.Body || got.ContentType != entry.ContentType ||
+		got.SubjectType != entry.SubjectType {
+		t.Fatalf("cache entry = %#v, found = %v", got, ok)
+	}
+}
+
+func TestCacheMigratesLegacyBodies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	legacy := `{
+		"version": 1,
+		"entries": {
+			"detail": {
+				"createdAt": 1,
+				"expiresAt": 9999999999999,
+				"staleUntil": 9999999999999,
+				"body": "{\"title\":\"旧缓存\"}",
+				"contentType": "application/json",
+				"subjectType": "movie"
+			}
+		}
+	}`
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := cache.get("detail")
+	if !ok || entry.Body != `{"title":"旧缓存"}` || entry.SubjectType != "movie" {
+		t.Fatalf("migrated cache entry = %#v, found = %v", entry, ok)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"version":2`) ||
+		!strings.Contains(string(body), `"bodyGzip"`) ||
+		strings.Contains(string(body), `"body":`) {
+		t.Fatalf("legacy cache was not migrated: %s", body)
+	}
+}
+
+func TestCacheRejectsCorruptCompressedBody(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	body := `{
+		"version": 2,
+		"entries": {
+			"broken": {
+				"expiresAt": 9999999999999,
+				"staleUntil": 9999999999999,
+				"bodyGzip": "bm90LWd6aXA="
+			}
+		}
+	}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.get("broken"); ok {
+		t.Fatal("corrupt compressed body should not be returned")
+	}
+}
+
+func TestCacheCoalescesWritesUntilFlush(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.flush()
+	for _, key := range []string{"one", "two", "three"} {
+		if err := cache.set(key, cacheEntry{Body: key}, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache should not be written synchronously, stat error = %v", err)
+	}
+	if err := cache.flush(); err != nil {
+		t.Fatal(err)
+	}
+	if cache.dirty || cache.timer != nil {
+		t.Fatal("cache should be clean after flush")
+	}
+	if cache.size() != 3 {
+		t.Fatalf("cache size = %d, want 3", cache.size())
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCacheDelaysWritesUntilIdle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.idleDelay = 150 * time.Millisecond
+	defer cache.flush()
+	for _, key := range []string{"one", "two", "three"} {
+		if err := cache.set(key, cacheEntry{Body: key}, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	time.Sleep(75 * time.Millisecond)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache wrote before idle delay elapsed, stat error = %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("cache did not write after idle delay: %v", err)
+	}
+}
+
+func TestOpenCacheRemovesStaleTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cache.json")
+	body, err := json.Marshal(cacheFile{
+		Version: 1,
+		Entries: map[string]cacheEntry{
+			"live": {Body: "ok", StaleUntil: time.Now().Add(time.Hour).UnixMilli()},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tempPath := filepath.Join(dir, ".cache.json.123.tmp")
+	if err := os.WriteFile(tempPath, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.get("live"); !ok {
+		t.Fatal("live cache entry was not loaded")
+	}
+	if _, err := os.Stat(tempPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale temp file was not removed: %v", err)
+	}
+}
+
+func TestCacheClearPersistsImmediately(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.set("entry", cacheEntry{Body: "body"}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.clear(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.size() != 0 {
+		t.Fatalf("cache size after clear = %d, want 0", reopened.size())
+	}
+}
+
+func TestCacheClearOverridesPendingDirtyWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.set("pending", cacheEntry{Body: "body"}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.clear(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.size() != 0 {
+		t.Fatalf("cache size after clear = %d, want 0", reopened.size())
+	}
+	time.Sleep(1100 * time.Millisecond)
+	reopened, err = openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.size() != 0 {
+		t.Fatalf("cache size after delayed timer = %d, want 0", reopened.size())
 	}
 }
 

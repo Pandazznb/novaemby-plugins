@@ -49,9 +49,6 @@ func (a *application) getCachedResource(
 			// A cache write failure must not discard a valid upstream response.
 			_ = saveErr
 		}
-		if saved, ok := cache.get(key); ok {
-			return cacheResult{entry: saved, state: "miss"}, nil
-		}
 		return cacheResult{entry: fresh, state: "miss"}, nil
 	}
 	if exists {

@@ -10,6 +10,34 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.24",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.24/douban-api-0.1.24.zip",
+          "sha256": "ba26fb768fe96fe33e17644e9f25c9032b1d14a1315e32e96fe0e5e767f8c062",
+          "size": 5822506,
+          "changelog": "提高插件内存硬限制至 256 MB，并将 Go 堆软限制设为 192 MB；缓存正文改为 gzip 压缩常驻，旧版缓存自动迁移，缓存写盘改为空闲合并和最长 2 分钟批量提交；请求日志改为每 5 秒批量落盘并在失败后自动重试，查询时只保留当前页；启动加载大缓存后主动回收内存。",
+          "releasedAt": 1797336683
+        },
+        {
+          "version": "0.1.23",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.23/douban-api-0.1.23.zip",
+          "sha256": "0e694914f58da38db7df5c1253cbba0a73310b1b1322259b23e687531f0d4ddb",
+          "size": 5762064,
+          "changelog": "提高插件内存上限至 256 MB；缓存改为流式读写并合并写盘，降低大缓存刮削时的内存峰值；启动时清理遗留缓存临时文件。",
+          "releasedAt": 1797335816
+        },
+        {
           "version": "0.1.22",
           "protocol": 1,
           "minServerVersion": "0.17.89",

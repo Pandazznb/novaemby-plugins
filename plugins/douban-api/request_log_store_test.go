@@ -62,6 +62,9 @@ func TestRequestLogConcurrentAppend(t *testing.T) {
 		}(writer)
 	}
 	wg.Wait()
+	if err := store.flush(); err != nil {
+		t.Fatal(err)
+	}
 	page, err := store.query(requestLogFilter{Limit: maxLogPageSize})
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +89,9 @@ func TestRequestLogQueryFiltersAndPagesNewestFirst(t *testing.T) {
 		if err := store.append(entry); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.flush(); err != nil {
+		t.Fatal(err)
 	}
 	page, _ := store.query(requestLogFilter{Query: "豆瓣", Source: "Nova 刮削", Limit: 1})
 	if page.Total != 3 || len(page.Items) != 1 || page.Items[0].At != 4 {
@@ -164,6 +170,97 @@ func TestRequestLogCapacityUsesHysteresis(t *testing.T) {
 	}
 	if page.Total != 9 || page.Items[0].At != 16 || page.Items[8].At != 8 {
 		t.Fatalf("entries and query after trim = %d, %#v", page.Total, page.Items)
+	}
+}
+
+func TestRequestLogBatchesUntilFlush(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "request-logs.jsonl")
+	store, err := openRequestLog(path, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := 1; index <= 3; index++ {
+		if err := store.append(recentRequest{At: int64(index), Status: 200}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("request log should be buffered before flush, stat error = %v", err)
+	}
+	if err := store.close(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := openRequestLog(path, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := reloaded.query(requestLogFilter{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 3 {
+		t.Fatalf("flushed log entries = %d, want 3", page.Total)
+	}
+}
+
+func TestRequestLogRetriesFailedFlush(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "request-logs.jsonl")
+	store, err := openRequestLog(path, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("blocked"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(blocker, "request-logs.jsonl")
+	store.mu.Lock()
+	store.path = path
+	store.mu.Unlock()
+	store.flushDelay = 20 * time.Millisecond
+	if err := store.append(recentRequest{At: 1, Status: 200}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.flush(); err == nil {
+		t.Fatal("flush should fail when the parent path is a regular file")
+	}
+	store.mu.RLock()
+	retryScheduled := store.timer != nil
+	store.mu.RUnlock()
+	if !retryScheduled {
+		t.Fatal("failed flush should schedule a retry")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(dir, "request-logs.jsonl")
+	store.mu.Lock()
+	store.path = path
+	store.mu.Unlock()
+	deadline := time.Now().Add(time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("request log retry did not create the log file")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := store.close(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := openRequestLog(path, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := reloaded.query(requestLogFilter{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 {
+		t.Fatalf("retried log entries = %d, want 1", page.Total)
 	}
 }
 
