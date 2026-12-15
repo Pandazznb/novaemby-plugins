@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -69,7 +68,6 @@ func (a *application) initialize(h *sdk.Host) error {
 	if err != nil {
 		return fmt.Errorf("读取缓存文件失败: %w", err)
 	}
-	runtime.GC()
 	debug.FreeOSMemory()
 
 	client, err := makeHTTPClient(h.Proxy(), cfg.useNovaProxy, cfg.requestTimeout)

@@ -10,6 +10,20 @@
       "homepage": "https://github.com/Pandazznb/novaemby-plugins",
       "versions": [
         {
+          "version": "0.1.26",
+          "protocol": 1,
+          "minServerVersion": "0.17.89",
+          "platforms": [
+            "linux/amd64",
+            "linux/arm64"
+          ],
+          "url": "https://github.com/Pandazznb/novaemby-plugins/releases/download/douban-api-v0.1.26/douban-api-0.1.26.zip",
+          "sha256": "13c2ff0a7d43c9ae13d8cc7b7e0e65aa6966b4d81b5037de495243ab9270e7d7",
+          "size": 5828820,
+          "changelog": "保持 256 MB 内存上限不变，降低实际运行占用：缓存文件改为逐条流式写盘，不再为整份缓存创建大块内存；复用 gzip 读写缓冲，显著减少频繁刮削时的临时分配和 RSS 峰值；缓存写盘或清空完成后主动回收内存。",
+          "releasedAt": 1797347436
+        },
+        {
           "version": "0.1.25",
           "protocol": 1,
           "minServerVersion": "0.17.89",

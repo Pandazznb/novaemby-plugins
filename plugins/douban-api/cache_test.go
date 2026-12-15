@@ -125,6 +125,50 @@ func TestCacheRoundTripUsesStreamingFileFormat(t *testing.T) {
 	}
 }
 
+func TestCacheStreamingFileFormatEscapesValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	cache, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "detail:\"quoted\"\n"
+	entry := cacheEntry{
+		Body:        `{"title":"测试 \"引号\"","text":"line1\nline2"}`,
+		ContentType: `application/json; profile="a"`,
+		SubjectType: "tv",
+	}
+	if err := cache.set(key, entry, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.set("empty", cacheEntry{}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(body) {
+		t.Fatalf("cache file is not valid JSON: %s", body)
+	}
+
+	reopened, err := openCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reopened.get(key)
+	if !ok || got.Body != entry.Body || got.ContentType != entry.ContentType ||
+		got.SubjectType != entry.SubjectType {
+		t.Fatalf("cache entry = %#v, found = %v", got, ok)
+	}
+	if _, ok := reopened.get("empty"); !ok {
+		t.Fatal("empty cache entry was not restored")
+	}
+}
+
 func TestCacheMigratesLegacyBodies(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.json")
 	legacy := `{

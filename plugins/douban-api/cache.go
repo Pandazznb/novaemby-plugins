@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -35,6 +38,29 @@ type cacheEntry struct {
 type cacheFile struct {
 	Version int                   `json:"version"`
 	Entries map[string]cacheEntry `json:"entries"`
+}
+
+var cacheGzipWriterPool = sync.Pool{
+	New: func() any {
+		return gzip.NewWriter(io.Discard)
+	},
+}
+
+var cacheEmptyGzip = func() []byte {
+	var buffer bytes.Buffer
+	writer := gzip.NewWriter(&buffer)
+	_ = writer.Close()
+	return buffer.Bytes()
+}()
+
+var cacheGzipReaderPool = sync.Pool{
+	New: func() any {
+		reader, err := gzip.NewReader(bytes.NewReader(cacheEmptyGzip))
+		if err != nil {
+			panic(err)
+		}
+		return reader
+	},
 }
 
 type cacheStore struct {
@@ -130,7 +156,6 @@ func (c *cacheStore) size() int {
 
 func (c *cacheStore) clear() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
@@ -140,6 +165,10 @@ func (c *cacheStore) clear() error {
 	c.dirty = err != nil
 	c.dirtyAt = time.Time{}
 	c.lastErr = err
+	c.mu.Unlock()
+	if err == nil {
+		reclaimCacheMemory()
+	}
 	return err
 }
 
@@ -191,7 +220,7 @@ func (c *cacheStore) saveLocked() error {
 	defer os.Remove(temp)
 
 	writer := bufio.NewWriterSize(f, 64<<10)
-	if err := json.NewEncoder(writer).Encode(cacheFile{Version: cacheFileVersion, Entries: c.entries}); err != nil {
+	if err := writeCacheFile(writer, c.entries); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -239,18 +268,150 @@ func (c *cacheStore) markDirtyLocked() {
 
 func (c *cacheStore) flushTimer() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.timer = nil
 	if !c.dirty {
+		c.mu.Unlock()
 		return
 	}
 	c.lastErr = c.saveLocked()
 	if c.lastErr == nil {
 		c.dirty = false
 		c.dirtyAt = time.Time{}
+		c.mu.Unlock()
+		reclaimCacheMemory()
 		return
 	}
 	c.timer = time.AfterFunc(cacheIdleFlushDelay, c.flushTimer)
+	c.mu.Unlock()
+}
+
+func reclaimCacheMemory() {
+	debug.FreeOSMemory()
+}
+
+func writeCacheFile(w io.Writer, entries map[string]cacheEntry) error {
+	var scratch []byte
+	if _, err := io.WriteString(w, `{"version":`); err != nil {
+		return err
+	}
+	if err := writeJSONInt(w, int64(cacheFileVersion), &scratch); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, `,"entries":{`); err != nil {
+		return err
+	}
+	first := true
+	for key, entry := range entries {
+		if !first {
+			if _, err := io.WriteString(w, ","); err != nil {
+				return err
+			}
+		}
+		first = false
+		encodedKey, err := json.Marshal(key)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(encodedKey); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(w, ":"); err != nil {
+			return err
+		}
+		if err := writeCacheEntry(w, entry, &scratch); err != nil {
+			return err
+		}
+	}
+	_, err := io.WriteString(w, "}}\n")
+	return err
+}
+
+func writeCacheEntry(w io.Writer, entry cacheEntry, scratch *[]byte) error {
+	bodyGzip := entry.bodyGzip
+	if len(bodyGzip) == 0 && entry.Body != "" {
+		var err error
+		bodyGzip, err = compressCacheBody(entry.Body)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := io.WriteString(w, `{"createdAt":`); err != nil {
+		return err
+	}
+	if err := writeJSONInt(w, entry.CreatedAt, scratch); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, `,"expiresAt":`); err != nil {
+		return err
+	}
+	if err := writeJSONInt(w, entry.ExpiresAt, scratch); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, `,"staleUntil":`); err != nil {
+		return err
+	}
+	if err := writeJSONInt(w, entry.StaleUntil, scratch); err != nil {
+		return err
+	}
+	if len(bodyGzip) > 0 {
+		if _, err := io.WriteString(w, `,"bodyGzip":"`); err != nil {
+			return err
+		}
+		if err := writeBase64(w, bodyGzip, scratch); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(w, `"`); err != nil {
+			return err
+		}
+	}
+	if err := writeJSONStringField(w, "contentType", entry.ContentType); err != nil {
+		return err
+	}
+	if err := writeJSONStringField(w, "subjectType", entry.SubjectType); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "}")
+	return err
+}
+
+func writeJSONInt(w io.Writer, value int64, scratch *[]byte) error {
+	buf := strconv.AppendInt((*scratch)[:0], value, 10)
+	*scratch = buf
+	_, err := w.Write(buf)
+	return err
+}
+
+func writeBase64(w io.Writer, data []byte, scratch *[]byte) error {
+	needed := base64.StdEncoding.EncodedLen(len(data))
+	if cap(*scratch) < needed {
+		*scratch = make([]byte, needed)
+	} else {
+		*scratch = (*scratch)[:needed]
+	}
+	base64.StdEncoding.Encode(*scratch, data)
+	_, err := w.Write(*scratch)
+	return err
+}
+
+func writeJSONStringField(w io.Writer, name, value string) error {
+	if value == "" {
+		return nil
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, `,"`); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, name); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, `":`); err != nil {
+		return err
+	}
+	_, err = w.Write(encoded)
+	return err
 }
 
 func compressCacheBody(body string) ([]byte, error) {
@@ -258,27 +419,36 @@ func compressCacheBody(body string) ([]byte, error) {
 		return nil, nil
 	}
 	var buffer bytes.Buffer
-	writer, err := gzip.NewWriterLevel(&buffer, gzip.DefaultCompression)
-	if err != nil {
-		return nil, err
+	writer := cacheGzipWriterPool.Get().(*gzip.Writer)
+	writer.Reset(&buffer)
+	_, writeErr := io.WriteString(writer, body)
+	closeErr := writer.Close()
+	writer.Reset(io.Discard)
+	cacheGzipWriterPool.Put(writer)
+	if writeErr != nil {
+		return nil, writeErr
 	}
-	if _, err := io.WriteString(writer, body); err != nil {
-		_ = writer.Close()
-		return nil, err
-	}
-	if err := writer.Close(); err != nil {
-		return nil, err
+	if closeErr != nil {
+		return nil, closeErr
 	}
 	return buffer.Bytes(), nil
 }
 
 func decompressCacheBody(body []byte) (string, error) {
-	reader, err := gzip.NewReader(bytes.NewReader(body))
-	if err != nil {
+	reader := cacheGzipReaderPool.Get().(*gzip.Reader)
+	if err := reader.Reset(bytes.NewReader(body)); err != nil {
+		if resetErr := reader.Reset(bytes.NewReader(cacheEmptyGzip)); resetErr == nil {
+			cacheGzipReaderPool.Put(reader)
+		}
 		return "", err
 	}
-	defer reader.Close()
 	decoded, err := io.ReadAll(io.LimitReader(reader, maxUpstreamBody+1))
+	if closeErr := reader.Close(); err == nil {
+		err = closeErr
+	}
+	if resetErr := reader.Reset(bytes.NewReader(cacheEmptyGzip)); resetErr == nil {
+		cacheGzipReaderPool.Put(reader)
+	}
 	if err != nil {
 		return "", err
 	}
